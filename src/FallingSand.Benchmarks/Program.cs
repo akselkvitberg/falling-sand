@@ -6,9 +6,11 @@ using FallingSand.Fast;
 using FallingSand.Fast.Gpu;
 using FallingSand.Readable;
 
-// Usage: FallingSand.Benchmarks [seconds per run] [compare|threads|all]
+// Usage: FallingSand.Benchmarks [seconds per run] [compare|threads|all] [largest world] [scenarios, separated by commas]
 double seconds = args.Length > 0 ? double.Parse(args[0]) : 0.4;
 string part = args.Length > 1 ? args[1] : "all";
+int largest = args.Length > 2 ? int.Parse(args[2]) : 4096;
+string[] scenarios = args.Length > 3 ? args[3].Split(",") : ["storm", "beach", "volcano", "forest"];
 
 Console.WriteLine($".NET {Environment.Version}, {Environment.ProcessorCount} logical processors, " +
                   $"AVX2 {Avx2.IsSupported}, GPU {GraphicsDevice.GetDefault().Name}");
@@ -18,8 +20,8 @@ if (part is "all" or "compare")
     Console.WriteLine();
     Console.WriteLine("| World | Scenario | Solver | ms/tick | Mcells/s | Speed-up |");
     Console.WriteLine("|---|---|---|--:|--:|--:|");
-    foreach (int size in new[] { 512, 1024, 2048, 4096 })
-        foreach (string scenario in new[] { "storm", "beach" })
+    foreach (int size in new[] { 1024, 2048, 4096 }.Where(size => size <= largest))
+        foreach (string scenario in scenarios)
         {
             // The readable solver needs over half a second per tick on the largest world.
             Measurement? baseline = size > 2048 ? null : Measure(ReadableSolver, scenario, size, batch: 1, repetitions: 3);

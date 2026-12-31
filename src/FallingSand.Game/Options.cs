@@ -11,6 +11,7 @@ public sealed record Options
     public int Height { get; init; } = 384;
     public int Scale { get; init; } = 2;
     public int TicksPerFrame { get; init; } = 4;
+    public View View { get; init; }
 
     /// <summary>If set, writes PNG files to this folder instead of opening a window.</summary>
     public string? SnapshotFolder { get; init; }
@@ -19,10 +20,11 @@ public sealed record Options
         Falling sand
 
           --solver readable|cpu|gpu     (default cpu)
-          --scenario hourglass|dam|storm|beach|empty
+          --scenario hourglass|dam|storm|beach|volcano|forest|kettle|empty
           --size 640x384                both multiples of 64
           --scale 2                     screen pixels per cell
           --ticks 4                     simulation ticks per frame
+          --view elements|heat|air
           --snapshots <folder>          write PNG files and exit
         """;
 
@@ -40,6 +42,7 @@ public sealed record Options
                 "--size" when value.Split('x') is [var w, var h] => options with { Width = Number(w), Height = Number(h) },
                 "--scale" => options with { Scale = Number(value) },
                 "--ticks" => options with { TicksPerFrame = Number(value) },
+                "--view" when Enum.TryParse(value, ignoreCase: true, out View view) => options with { View = view },
                 "--snapshots" => options with { SnapshotFolder = value },
                 _ => throw new ArgumentException($"Unknown option: {args[i]} {value}"),
             };

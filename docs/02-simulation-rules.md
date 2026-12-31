@@ -14,29 +14,54 @@ cell, so they can be handled in any order, or all at once, with the same result.
 
 | # | Pass | Groups | Purpose |
 |---|---|---|---|
-| 0 | Forces | single cells | gravity, drag |
-| 1, 2 | Vertical | (y, y+1), y even then odd | falling, sinking, rising, impact |
+| - | Air | 4x4 cells, every 4th tick | pressure, wind |
+| 0 | Forces | single cells | heat loss, gravity, wind, burning, melting, boiling |
+| 1, 2 | Vertical | (y, y+1), y even then odd | heat exchange, falling, sinking, rising, impact |
 | 3 | Diagonal | 2x2 blocks, offset varies per tick | sliding, avalanches, water pressure |
-| 4, 5 | Horizontal | (x, x+1), x even then odd | rolling, flowing, collisions |
+| 4, 5 | Horizontal | (x, x+1), x even then odd | heat exchange, rolling, flowing, collisions |
 
 A grain that moved in one vertical pass is at the top of a pair in the next, so it can travel up to
-2 cells per tick. The game runs several ticks per frame. Everything outside the world is wall.
+2 cells per tick. The game runs several ticks per frame. Everything outside the world is solid
+and does not conduct heat.
 
 ## Cell state
 
 | Field | Range | Meaning |
 |---|---|---|
-| Element | empty, water, sand, wall | listed in order of density |
+| Element | see below | |
 | Vx, Vy | -15..15 | velocity; positive is right / down |
 | Settled | bool | at rest and held by static friction; implies zero velocity |
-| Shade | 0..3 | cosmetic, travels with the grain |
+| Shade | 0..1 | cosmetic, travels with the grain |
+| Heat | 16 bits | 1/16 degree C, relative to the surroundings at 20 degrees; travels with the grain |
 
 "A can displace B" means A can move and B is empty or a lighter movable element.
+
+## Elements
+
+All constants live in one table, `Materials` in `FallingSand.Core`, which every solver reads.
+
+| Element | Kind | Density | Special |
+|---|---|--:|---|
+| Steam | gas | 1 | rises, carried by wind; condenses to water below 50 degrees |
+| Fire | gas | 1 | rises at 900 degrees, lights what it touches, burns out after about 64 ticks |
+| Oil | liquid | 800 | floats on water; burns above 200 degrees |
+| Water | liquid | 1000 | freezes at 0, boils at 100 |
+| Lava | liquid | 1200 | starts at 1200 degrees, flows slowly; becomes stone below 650 |
+| Dust | powder | 1400 | falls at speed 3 at most, carried by wind |
+| Sand | powder | 1600 | |
+| Stone | powder | 2600 | heavy: not slowed by water, sinks at up to 13; melts at 1000 |
+| Ice | solid | - | starts at -40 degrees; melts at 2 |
+| Wood | solid | - | burns above 250 degrees |
+| Wall | solid | - | |
+
+"Lava touching water becomes stone" is not a special rule. Water takes the heat, boils, and the lava drops below 650 degrees.
 
 ## Velocity and inertia
 
 - Gravity adds 1 to `Vy` with probability 1/4 per tick, up to a terminal speed (sand 15, water 12).
-- Drag removes 1 from `Vx` with probability 1/32 per tick for sand and 1/128 for water.
+- Gases accelerate upward in the same way.
+- Drag moves `Vx` one step toward the wind speed, with probability 1/32 per tick for sand, 1/128 for water and 1/2 for dust.
+  For light elements (steam, fire, dust) it acts on `Vy` too, and they also wander sideways at random.
 - A grain moves in a pass if its speed is at least a random roll of 0..15. Speed is therefore
   continuous on average, and streams spread out instead of falling in lockstep.
 - Landing on something at rest turns downward speed into sideways speed, in a random direction:
@@ -75,7 +100,32 @@ A grain that moved in one vertical pass is at the top of a pair in the next, so 
   state, so every thread and the GPU compute the same number for the same cell. The hash uses only
   16-bit operations per cell, to suit SIMD.
 
+## Heat
+
+- Neighbours exchange heat in every vertical and horizontal pass, limited by the poorer conductor of the two. What one cell loses the other gains.
+- Every cell also loses a small share to the surroundings: quickly in open air, slowly in dense materials. Steam, fire, lava and ice are exempt.
+- Hot empty space swaps heat with cooler empty space above it, which makes plumes.
+- A cell above its hot limit, or below its cold limit, changes element, for some elements with a probability per tick. Boiling is
+  spread over about 8 ticks, so that water can put a fire out before it is gone.
+- Oil and wood above their ignition point heat themselves, up to 900 degrees, and turn into fire now and then.
+  That is how fire spreads: there is no "burnable" rule, only heat.
+
+## Air
+
+The air is a coarse fluid: one air cell per 4x4 grid cells, updated every 4 ticks.
+
+- Pressure is stored in the middle of each air cell and speed at its sides. Outflow lowers the pressure, and pressure differences drive the speed.
+- **Heat gives updraft**: warm air cells are pushed up, cold ones down.
+- Flames add pressure, so fire pushes air away. Moving grains drag air along.
+- An air cell that is at least half full of liquid, powder or solids blocks the air.
+- Speeds and pressures decay by 1/32 per step, plus 1, so still air really becomes still.
+- All arithmetic is on integers, which is what allows identical results on the CPU and the GPU.
+
 ## Known limits
+
+- The wind does not carry heat or its own momentum along, so there are no lasting eddies. Heat rises through its own convection rule.
+- Boiling and freezing take no extra energy, and steam takes no more room than the water it came from.
+- Fire needs no oxygen.
 
 - No true pressure field: water does not rise to equal level in a U-shaped tube.
 - Water comes to rest, so a large pool can keep single-cell steps on its surface.

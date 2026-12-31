@@ -1,5 +1,6 @@
 using FallingSand.Core;
 using FallingSand.Fast;
+using FallingSand.Fast.Gpu;
 using FallingSand.Readable;
 using Xunit;
 
@@ -8,10 +9,10 @@ namespace FallingSand.Tests;
 public delegate ISimulation SolverFactory(int width, int height, uint seed);
 
 /// <summary>
-/// Runs a fast solver next to the readable one and requires identical worlds, field by field.
+/// Runs the fast solvers next to the readable one and requires identical worlds, field by field.
 /// There is one class per scenario because xUnit runs classes in parallel.
 /// </summary>
-public abstract class ScenarioParity(SolverFactory create, string scenario)
+public abstract class ScenarioParity(string scenario)
 {
     [Theory]
     [InlineData(64, 64, 2)]
@@ -26,17 +27,26 @@ public abstract class ScenarioParity(SolverFactory create, string scenario)
         uint seed = (uint)(width * 31 + ticksPerStep);
         Cell[] start = Scenarios.Create(scenario, width, height, seed: ticksPerStep);
         using var expected = new ReadableSimulation(width, height, seed);
-        using ISimulation actual = create(width, height, seed);
+        using ISimulation cpu = Cpu.Create(width, height, seed);
+        using ISimulation gpu = Gpu.Create(width, height, seed);
         expected.Load(start);
-        actual.Load(start);
+        cpu.Load(start);
+        gpu.Load(start);
 
         for (int step = 0; step < 1200 / ticksPerStep; step++)
         {
             expected.Step(ticksPerStep);
-            actual.Step(ticksPerStep);
-            if (step < 20 || step % 25 == 0) Worlds.AssertSame(expected, actual);
+            cpu.Step(ticksPerStep);
+            gpu.Step(ticksPerStep);
+            if (step < 20 || step % 25 == 0) AssertBoth();
         }
-        Worlds.AssertSame(expected, actual);
+        AssertBoth();
+
+        void AssertBoth()
+        {
+            Worlds.AssertSame(expected, cpu);
+            Worlds.AssertSame(expected, gpu);
+        }
     }
 }
 
@@ -57,10 +67,10 @@ public abstract class EditingParity(SolverFactory create)
         for (int round = 0; round < 25; round++)
         {
             int left = random.Next(width - 12), top = random.Next(height - 12);
-            byte element = (byte)random.Next(4);
+            byte element = (byte)random.Next(ElementId.Oil + 1);
             for (int y = top; y < top + 12; y++)
                 for (int x = left; x < left + 12; x++)
-                    expected[x, y] = actual[x, y] = new Cell(element, x);
+                    expected[x, y] = actual[x, y] = Materials.NewCell(element, x);
             int ticks = random.Next(1, 90);
             expected.Step(ticks);
             actual.Step(ticks);
@@ -92,11 +102,72 @@ public abstract class EditingParity(SolverFactory create)
             Assert.True(expected[90, size - 3].IsEmpty);
         }
     }
+
+    /// <summary>Wind must die down the same way when whatever caused it is gone.</summary>
+    [Fact]
+    public void Wind_without_a_source_fades_identically()
+    {
+        const int size = 128;
+        using var expected = new ReadableSimulation(size, size);
+        using ISimulation actual = create(size, size, 1);
+        for (int i = 0; i < 400; i++)
+            expected[50 + i % 20, 50 + i / 20] = actual[50 + i % 20, 50 + i / 20] = Materials.NewCell(ElementId.Fire);
+        expected.Step(16);
+        actual.Step(16);
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+                expected[x, y] = actual[x, y] = default;
+
+        var wind = new Wind[size * size / 16];
+        actual.SaveWind(wind);
+        Assert.Contains(wind, w => w != default);
+        for (int step = 0; step < 150; step++)
+        {
+            expected.Step(4);
+            actual.Step(4);
+            Worlds.AssertSame(expected, actual);
+        }
+        actual.SaveWind(wind);
+        Assert.DoesNotContain(wind, w => w != default);
+    }
+
+    /// <summary>Every element next to every other, at any temperature and speed: states that scenarios rarely reach.</summary>
+    [Fact]
+    public void Random_mixtures_stay_identical()
+    {
+        const int size = 128;
+        for (int seed = 1; seed <= 12; seed++)
+        {
+            var random = new Random(seed);
+            var start = new Cell[size * size];
+            foreach (ref Cell cell in start.AsSpan())
+            {
+                byte element = (byte)random.Next(ElementId.Oil + 1);
+                short heat = (short)(random.Next(3) == 0 ? 0 : random.Next(Heat.Min, Heat.Max + 1));
+                cell = new Cell(element, random.Next(2), heat);
+                if (!Materials.Get(element).IsMovable) continue;
+                cell.Vx = (sbyte)random.Next(-15, 16);
+                cell.Vy = (sbyte)random.Next(-15, 16);
+            }
+            using var expected = new ReadableSimulation(size, size, (uint)seed);
+            using ISimulation actual = create(size, size, (uint)seed);
+            expected.Load(start);
+            actual.Load(start);
+            for (int step = 0; step < 60; step++)
+            {
+                int ticks = step < 30 ? 1 : 6;
+                expected.Step(ticks);
+                actual.Step(ticks);
+                Worlds.AssertSame(expected, actual);
+            }
+        }
+    }
+
     [Fact]
     public void Rendering_is_identical()
     {
         const int size = 128;
-        uint[] palette = Enumerable.Range(1, 16).Select(i => (uint)i * 0x01020304).ToArray();
+        uint[] palette = Enumerable.Range(1, 32).Select(i => (uint)i * 0x01020304).ToArray();
         using var expected = new ReadableSimulation(size, size);
         using ISimulation actual = create(size, size, 1);
         expected.Load(Scenarios.Create("storm", size, size));
@@ -107,7 +178,6 @@ public abstract class EditingParity(SolverFactory create)
         actual.Render(b, palette);
         Assert.Equal(a, b);
     }
-
 }
 
 public static class Worlds
@@ -120,8 +190,14 @@ public static class Worlds
         actual.Save(b);
         int difference = a.AsSpan().CommonPrefixLength(b);
         if (difference < a.Length)
-            Assert.Fail($"Tick {expected.Tick}, ({difference % expected.Width}, {difference / expected.Width}): " +
+            Assert.Fail($"{actual.Name}, tick {expected.Tick}, ({difference % expected.Width}, {difference / expected.Width}): " +
                         $"expected {a[difference]} but was {b[difference]}");
+
+        var windA = new Wind[a.Length / 16];
+        var windB = new Wind[a.Length / 16];
+        expected.SaveWind(windA);
+        actual.SaveWind(windB);
+        Assert.Equal(windA, windB);
     }
 }
 
@@ -130,24 +206,33 @@ public static class Cpu
     public static ISimulation Create(int width, int height, uint seed) => new CpuSimulation(width, height, seed, threads: 6);
 }
 
-public class CpuStormTests() : ScenarioParity(Cpu.Create, "storm");
-public class CpuHourglassTests() : ScenarioParity(Cpu.Create, "hourglass");
-public class CpuDamTests() : ScenarioParity(Cpu.Create, "dam");
-public class CpuBeachTests() : ScenarioParity(Cpu.Create, "beach");
-public class CpuEditingTests() : EditingParity(Cpu.Create);
+public static class Gpu
+{
+    public static ISimulation Create(int width, int height, uint seed) => new GpuSimulation(width, height, seed);
+}
+
+public class StormParity() : ScenarioParity("storm");
+public class HourglassParity() : ScenarioParity("hourglass");
+public class DamParity() : ScenarioParity("dam");
+public class BeachParity() : ScenarioParity("beach");
+public class VolcanoParity() : ScenarioParity("volcano");
+public class ForestParity() : ScenarioParity("forest");
+public class KettleParity() : ScenarioParity("kettle");
+public class CpuEditingParity() : EditingParity(Cpu.Create);
+public class GpuEditingParity() : EditingParity(Gpu.Create);
 
 public class PackedCellTests
 {
     [Fact]
     public void Packing_round_trips()
     {
-        for (byte element = 0; element < 4; element++)
-            for (int shade = 0; shade < 4; shade++)
+        for (byte element = 0; element <= ElementId.Oil; element++)
+            for (int shade = 0; shade < 2; shade++)
                 for (sbyte vx = -15; vx <= 15; vx++)
                     for (sbyte vy = -15; vy <= 15; vy++)
                     {
-                        var cell = new Cell(element, shade) { Vx = vx, Vy = vy, Settled = vx == vy };
-                        Assert.Equal(cell, PackedCell.Unpack(PackedCell.Pack(cell)));
+                        var cell = new Cell(element, shade, heat: (short)(vx * 1000)) { Vx = vx, Vy = vy, Settled = vx == vy };
+                        Assert.Equal(cell, PackedCell.Unpack(PackedCell.Pack(cell), cell.Heat));
                     }
     }
 }

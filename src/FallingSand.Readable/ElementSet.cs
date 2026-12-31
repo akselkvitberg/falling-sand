@@ -6,8 +6,8 @@ namespace FallingSand.Readable;
 public sealed record Reaction(byte First, byte Second, byte FirstBecomes, byte SecondBecomes, int PercentChance);
 
 /// <summary>
-/// The elements and reactions of a world. To add an element, create a <see cref="Powder"/> or
-/// <see cref="Liquid"/> (or a subclass) and pass it to <see cref="Add"/>.
+/// The elements and reactions of a world. To add an element, describe it with a <see cref="Material"/>
+/// and pass it to <see cref="Add(Material)"/>. For new behaviour, add a subclass of <see cref="Element"/>.
 /// </summary>
 public sealed class ElementSet
 {
@@ -18,12 +18,14 @@ public sealed class ElementSet
 
     public bool HasReactions => _reactions.Count > 0;
 
-    /// <summary>Empty, water, sand and wall.</summary>
-    public static ElementSet CreateDefault() => new ElementSet()
-        .Add(new StaticElement(ElementId.Empty, "Empty", density: 0))
-        .Add(new Liquid(ElementId.Water, "Water", density: 1000) { TerminalSpeed = 12, SlideSpeed = 8 })
-        .Add(new Powder(ElementId.Sand, "Sand", density: 1600) { TerminalSpeed = 15, SlideSpeed = 2 })
-        .Add(new StaticElement(ElementId.Wall, "Wall", density: 2600));
+    public static ElementSet CreateDefault()
+    {
+        var set = new ElementSet();
+        foreach (Material material in Materials.All) set.Add(material);
+        return set;
+    }
+
+    public ElementSet Add(Material material) => Add(Element.Create(material));
 
     public ElementSet Add(Element element)
     {
@@ -42,15 +44,15 @@ public sealed class ElementSet
         return this;
     }
 
-    public bool IsDefined(byte id) => _elements[id] is not null;
+    public bool IsPlaceable(byte id) => id != ElementId.Boundary && _elements[id] is not null;
 
     /// <summary>Applies the reaction between two touching cells, if there is one and it triggers.</summary>
     public bool TryReact(ref Cell a, ref Cell b, Roll roll)
     {
         if (!_reactions.TryGetValue((a.Element, b.Element), out Reaction? reaction) || !roll.Chance(reaction.PercentChance))
             return false;
-        a = new Cell(reaction.FirstBecomes, a.Shade);
-        b = new Cell(reaction.SecondBecomes, b.Shade);
+        a = new Cell(reaction.FirstBecomes, a.Shade, a.Heat);
+        b = new Cell(reaction.SecondBecomes, b.Shade, b.Heat);
         return true;
     }
 }

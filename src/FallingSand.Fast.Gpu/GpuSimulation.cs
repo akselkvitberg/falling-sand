@@ -15,35 +15,92 @@ public sealed unsafe class GpuSimulation : ISimulation
 
     private static readonly Lock ShaderLoading = new();
 
+    /// <summary>One kind of cell data: its two buffers in video memory and its copy in system memory.</summary>
+    private sealed class Plane<T>(GraphicsDevice device, int cells) : IDisposable where T : unmanaged
+    {
+        private readonly UploadBuffer<uint> _upload = device.AllocateUploadBuffer<uint>(cells / 2);
+        private readonly ReadBackBuffer<uint> _readBack = device.AllocateReadBackBuffer<uint>(cells / 2);
+
+        public readonly T[] Host = new T[cells];
+        public ReadWriteBuffer<uint> Front = device.AllocateReadWriteBuffer<uint>(cells / 2);
+        public ReadWriteBuffer<uint> Back = device.AllocateReadWriteBuffer<uint>(cells / 2);
+        public bool HostIsCurrent = true;
+
+        public void Swap()
+        {
+            (Front, Back) = (Back, Front);
+            HostIsCurrent = false;
+        }
+
+        public void Send()
+        {
+            MemoryMarshal.Cast<T, uint>(Host).CopyTo(_upload.Span);
+            _upload.CopyTo(Front);
+        }
+
+        public T[] Fetch()
+        {
+            if (!HostIsCurrent)
+            {
+                Front.CopyTo(_readBack);
+                _readBack.Span.CopyTo(MemoryMarshal.Cast<T, uint>(Host));
+                HostIsCurrent = true;
+            }
+            return Host;
+        }
+
+        public void Dispose()
+        {
+            Front.Dispose();
+            Back.Dispose();
+            _upload.Dispose();
+            _readBack.Dispose();
+        }
+    }
+
     private readonly uint _seed;
     private readonly GraphicsDevice _device;
-    private readonly ushort[] _host;
-    private readonly UploadBuffer<uint> _upload;
-    private readonly ReadBackBuffer<uint> _readBack;
-    private ReadWriteBuffer<uint> _front;
-    private ReadWriteBuffer<uint> _back;
-    private bool _hostIsCurrent = true;
+    private readonly Plane<ushort> _cells;
+    private readonly Plane<short> _heat;
+    private readonly ReadOnlyBuffer<uint> _traits;
+    private readonly uint _thinMask = TraitWords.CreateThinMask();
+
+    private readonly int _airColumns, _airRows;
+    private readonly ReadWriteBuffer<int4> _airSources;
+    private readonly ReadWriteBuffer<int> _airPressures;
+    private readonly ReadWriteBuffer<int2> _airSpeeds;
+    private readonly ReadWriteBuffer<int2> _winds;
     private bool _deviceIsCurrent;
 
     public GpuSimulation(int width, int height, uint seed = 1, GraphicsDevice? device = null)
     {
-        if (width <= 0 || width % 2 != 0 || height <= 0)
-            throw new ArgumentException("Width must be positive and even, and height positive.");
+        if (width <= 0 || width % AirRules.CellSize != 0 || height <= 0 || height % AirRules.CellSize != 0)
+            throw new ArgumentException($"Width and height must be positive multiples of {AirRules.CellSize}.");
 
         Width = width;
         Height = height;
         _seed = seed;
         _device = device ?? GraphicsDevice.GetDefault();
-        _host = new ushort[width * height];
-        int length = width * height / 2;
-        _upload = _device.AllocateUploadBuffer<uint>(length);
-        _readBack = _device.AllocateReadBackBuffer<uint>(length);
-        _front = _device.AllocateReadWriteBuffer<uint>(length);
-        _back = _device.AllocateReadWriteBuffer<uint>(length);
+        _cells = new Plane<ushort>(_device, width * height);
+        _heat = new Plane<short>(_device, width * height);
+        _traits = _device.AllocateReadOnlyBuffer(TraitWords.Create());
 
-        // Zero ticks: only loads the shader, so that the first real step does not stall. ComputeSharp
-        // throws if two threads load the same shader at once, hence the lock.
-        lock (ShaderLoading) _device.For(1, 1, new TileShader(_front, _back, width, height, 0, seed, 0));
+        _airColumns = width / AirRules.CellSize;
+        _airRows = height / AirRules.CellSize;
+        int airCells = _airColumns * _airRows;
+        _airSources = _device.AllocateReadWriteBuffer<int4>(airCells);
+        _airPressures = _device.AllocateReadWriteBuffer<int>(airCells, AllocationMode.Clear);
+        _airSpeeds = _device.AllocateReadWriteBuffer<int2>(airCells, AllocationMode.Clear);
+        _winds = _device.AllocateReadWriteBuffer<int2>(airCells, AllocationMode.Clear);
+
+        // Runs everything once on the empty world, so that the first real step does not stall while
+        // shaders load. ComputeSharp throws if two threads load the same shader at once, hence the lock.
+        lock (ShaderLoading)
+        {
+            using ComputeContext context = _device.CreateComputeContext();
+            MoveAir(context);
+            MoveCells(context, ticks: 0);
+        }
     }
 
     public string Name => "GPU";
@@ -57,15 +114,14 @@ public sealed unsafe class GpuSimulation : ISimulation
         get
         {
             int index = IndexOf(x, y);
-            FetchFromDevice();
-            return PackedCell.Unpack(_host[index]);
+            return PackedCell.Unpack(_cells.Fetch()[index], _heat.Fetch()[index]);
         }
         set
         {
             int index = IndexOf(x, y);
             ushort packed = PackedCell.Pack(value);
-            FetchFromDevice();
-            _host[index] = packed;
+            _cells.Fetch()[index] = packed;
+            _heat.Fetch()[index] = value.Heat;
             _deviceIsCurrent = false;
         }
     }
@@ -73,76 +129,105 @@ public sealed unsafe class GpuSimulation : ISimulation
     public void Step(int ticks = 1)
     {
         if (ticks <= 0) return;
-        SendToDevice();
-
-        // A thread group covers one tile, so there are as many groups as tile cores that fit the world.
-        int threadsX = (Width + TileShader.CoreSize - 1) / TileShader.CoreSize * (TileShader.TileSize / 2);
-        int threadsY = (Height + TileShader.CoreSize - 1) / TileShader.CoreSize * (TileShader.TileSize / 2);
+        if (!_deviceIsCurrent)
+        {
+            _cells.Send();
+            _heat.Send();
+            _deviceIsCurrent = true;
+        }
 
         while (ticks > 0)
         {
             using ComputeContext context = _device.CreateComputeContext();
             for (int i = 0; i < MaxDispatchesPerSubmit && ticks > 0; i++)
             {
-                int batch = Math.Min(ticks, TileShader.TicksPerDispatch);
-                context.For(threadsX, threadsY,
-                    new TileShader(_front, _back, Width, Height, batch, _seed, (uint)Tick));
-                context.Barrier(_back);
-                (_front, _back) = (_back, _front);
+                int ticksUntilAirMoves = AirRules.TicksPerStep - (int)(Tick % AirRules.TicksPerStep);
+                if (ticksUntilAirMoves == AirRules.TicksPerStep) MoveAir(context);
+
+                int batch = Math.Min(Math.Min(ticks, TileShader.TicksPerDispatch), ticksUntilAirMoves);
+                MoveCells(context, batch);
                 Tick += batch;
                 ticks -= batch;
             }
         }
-        _hostIsCurrent = false;
+    }
+
+    private void MoveAir(in ComputeContext context)
+    {
+        context.For(_airColumns, _airRows, new GatherShader(_cells.Front, _heat.Front, _airSources, Width, _thinMask));
+        context.Barrier(_airSources);
+        context.For(_airColumns, _airRows, new PressureShader(_airSources, _airPressures, _airSpeeds, _airColumns, _airRows));
+        context.Barrier(_airPressures);
+        context.For(_airColumns, _airRows, new SpeedShader(_airSources, _airPressures, _airSpeeds, _airColumns));
+        context.Barrier(_airSpeeds);
+        context.For(_airColumns, _airRows, new WindShader(_airSpeeds, _winds, _airColumns, _airRows));
+        context.Barrier(_winds);
+    }
+
+    private void MoveCells(in ComputeContext context, int ticks)
+    {
+        // A thread group covers one tile, so there are as many groups as tile cores that fit the world.
+        int threadsX = (Width + TileShader.CoreSize - 1) / TileShader.CoreSize * (TileShader.TileSize / 2);
+        int threadsY = (Height + TileShader.CoreSize - 1) / TileShader.CoreSize * (TileShader.TileSize / 2);
+        context.For(threadsX, threadsY, new TileShader(
+            _cells.Front, _heat.Front, _cells.Back, _heat.Back, _winds, _traits, Width, Height, ticks, _seed, (uint)Tick));
+        context.Barrier(_cells.Back);
+        context.Barrier(_heat.Back);
+        _cells.Swap();
+        _heat.Swap();
     }
 
     public void Load(ReadOnlySpan<Cell> cells)
     {
-        ArgumentOutOfRangeException.ThrowIfNotEqual(cells.Length, _host.Length);
-        for (int i = 0; i < cells.Length; i++) _host[i] = PackedCell.Pack(cells[i]);
-        _hostIsCurrent = true;
+        ArgumentOutOfRangeException.ThrowIfNotEqual(cells.Length, Width * Height);
+        for (int i = 0; i < cells.Length; i++)
+        {
+            _cells.Host[i] = PackedCell.Pack(cells[i]);
+            _heat.Host[i] = cells[i].Heat;
+        }
+        _cells.HostIsCurrent = _heat.HostIsCurrent = true;
         _deviceIsCurrent = false;
+
+        using ComputeContext context = _device.CreateComputeContext();
+        context.Clear(_airPressures);
+        context.Clear(_airSpeeds);
+        context.Clear(_winds);
     }
 
     public void Save(Span<Cell> cells)
     {
-        ArgumentOutOfRangeException.ThrowIfNotEqual(cells.Length, _host.Length);
-        FetchFromDevice();
-        for (int i = 0; i < _host.Length; i++) cells[i] = PackedCell.Unpack(_host[i]);
+        ArgumentOutOfRangeException.ThrowIfNotEqual(cells.Length, Width * Height);
+        ushort[] packed = _cells.Fetch();
+        short[] heat = _heat.Fetch();
+        for (int i = 0; i < packed.Length; i++) cells[i] = PackedCell.Unpack(packed[i], heat[i]);
+    }
+
+    public void SaveWind(Span<Wind> wind)
+    {
+        ArgumentOutOfRangeException.ThrowIfNotEqual(wind.Length, _airColumns * _airRows);
+        int2[] values = _winds.ToArray();
+        for (int i = 0; i < values.Length; i++) wind[i] = new Wind((sbyte)values[i].X, (sbyte)values[i].Y);
     }
 
     public void Render(Span<uint> pixels, ReadOnlySpan<uint> palette)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(pixels.Length, _host.Length);
-        ArgumentOutOfRangeException.ThrowIfLessThan(palette.Length, 16);
-        FetchFromDevice();
-        fixed (ushort* cells = _host)
+        ArgumentOutOfRangeException.ThrowIfLessThan(pixels.Length, Width * Height);
+        ArgumentOutOfRangeException.ThrowIfLessThan(palette.Length, PackedCell.PaletteSize);
+        ushort[] packed = _cells.Fetch();
+        fixed (ushort* cells = packed)
         fixed (uint* target = pixels, colors = palette)
-            PackedCell.Render(cells, target, _host.Length, colors);
+            PackedCell.Render(cells, target, packed.Length, colors);
     }
 
     public void Dispose()
     {
-        _front.Dispose();
-        _back.Dispose();
-        _upload.Dispose();
-        _readBack.Dispose();
-    }
-
-    private void SendToDevice()
-    {
-        if (_deviceIsCurrent) return;
-        MemoryMarshal.Cast<ushort, uint>(_host).CopyTo(_upload.Span);
-        _upload.CopyTo(_front);
-        _deviceIsCurrent = true;
-    }
-
-    private void FetchFromDevice()
-    {
-        if (_hostIsCurrent) return;
-        _front.CopyTo(_readBack);
-        _readBack.Span.CopyTo(MemoryMarshal.Cast<ushort, uint>(_host));
-        _hostIsCurrent = true;
+        _cells.Dispose();
+        _heat.Dispose();
+        _traits.Dispose();
+        _airSources.Dispose();
+        _airPressures.Dispose();
+        _airSpeeds.Dispose();
+        _winds.Dispose();
     }
 
     private int IndexOf(int x, int y)

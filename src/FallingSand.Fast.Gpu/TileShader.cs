@@ -10,6 +10,10 @@ internal struct Grain
     public int Shade;
     public int Vx;
     public int Vy;
+    public int Heat;
+
+    /// <summary>The first trait word of the element. See <see cref="TraitWords"/>.</summary>
+    public uint Traits;
 }
 
 /// <summary>
@@ -20,7 +24,9 @@ internal struct Grain
 [ThreadGroupSize(TileSize / 2, TileSize / 2, 1)]
 [GeneratedComputeShaderDescriptor]
 internal readonly partial struct TileShader(
-    ReadWriteBuffer<uint> source, ReadWriteBuffer<uint> target,
+    ReadWriteBuffer<uint> sourceCells, ReadWriteBuffer<uint> sourceHeat,
+    ReadWriteBuffer<uint> targetCells, ReadWriteBuffer<uint> targetHeat,
+    ReadWriteBuffer<int2> winds, ReadOnlyBuffer<uint> traits,
     int width, int height, int ticks, uint seed, uint firstTick) : IComputeShader
 {
     public const int TileSize = 64;
@@ -28,10 +34,17 @@ internal readonly partial struct TileShader(
     public const int CoreSize = TileSize - 2 * Rim;
     public const int TicksPerDispatch = Rim / 3;
 
-    private const int Empty = 0, Water = 1, Sand = 2, Wall = 3;
+    private const int Boundary = 15;
+    private const uint Movable = 1u << 24, Gas = 2u << 24, Liquid = 4u << 24, Powder = 8u << 24;
+    private const uint Heavy = 16u << 24, Light = 32u << 24, Thin = 64u << 24, Fluid = Gas | Liquid;
+    private const int KeepHeat = -32768, FlameHeat = 14080, ConvectionThreshold = 32;
 
+    /// <summary>Cell in the lower half of each element, heat in the upper half.</summary>
     [GroupShared(TileSize * TileSize)]
     private static readonly uint[] tile = null!;
+
+    [GroupShared(TraitWords.Count)]
+    private static readonly uint[] traitTable = null!;
 
     public void Execute()
     {
@@ -39,18 +52,24 @@ internal readonly partial struct TileShader(
         int2 origin = ThreadIds.XY / (TileSize / 2) * CoreSize - Rim;
         int2 world = origin + local;
 
+        if (GroupIds.Index < TraitWords.Count) traitTable[GroupIds.Index] = traits[GroupIds.Index];
         LoadRow(world, local);
         LoadRow(world + new int2(0, 1), local + new int2(0, 1));
+
+        // The 2x2 cells of a thread lie in the same air cell, and the air does not move during a dispatch.
+        int2 wind = 0;
+        if (world.X >= 0 && world.X < width && world.Y >= 0 && world.Y < height)
+            wind = winds[(world.Y >> 2) * (width >> 2) + (world.X >> 2)];
         Hlsl.GroupMemoryBarrierWithGroupSync();
 
         for (int i = 0; i < ticks; i++)
         {
             uint tick = firstTick + (uint)i;
 
-            Forces(world, local, tick);
-            Forces(world + new int2(1, 0), local + new int2(1, 0), tick);
-            Forces(world + new int2(0, 1), local + new int2(0, 1), tick);
-            Forces(world + new int2(1, 1), local + new int2(1, 1), tick);
+            Forces(world, local, wind, tick);
+            Forces(world + new int2(1, 0), local + new int2(1, 0), wind, tick);
+            Forces(world + new int2(0, 1), local + new int2(0, 1), wind, tick);
+            Forces(world + new int2(1, 1), local + new int2(1, 1), wind, tick);
             Hlsl.GroupMemoryBarrierWithGroupSync();
 
             Vertical(world, local, tick, 1);
@@ -83,40 +102,68 @@ internal readonly partial struct TileShader(
         }
     }
 
-    /// <summary>Loads two neighbouring cells, which share one buffer element. Outside the world is wall.</summary>
+    /// <summary>Loads two neighbouring cells, which share one buffer element. Outside the world is boundary.</summary>
     private void LoadRow(int2 world, int2 local)
     {
-        uint pair = Wall | Wall << 16;
+        uint cells = Boundary | Boundary << 16, heats = 0;
         if (world.X >= 0 && world.X < width && world.Y >= 0 && world.Y < height)
-            pair = source[(world.Y * width + world.X) / 2];
-        tile[local.Y * TileSize + local.X] = pair & 0xFFFF;
-        tile[local.Y * TileSize + local.X + 1] = pair >> 16;
+        {
+            int index = (world.Y * width + world.X) / 2;
+            cells = sourceCells[index];
+            heats = sourceHeat[index];
+        }
+        tile[local.Y * TileSize + local.X] = (cells & 0xFFFF) | heats << 16;
+        tile[local.Y * TileSize + local.X + 1] = cells >> 16 | (heats & 0xFFFF0000);
     }
 
     private void StoreRow(int2 world, int2 local)
     {
-        if (world.X < width && world.Y < height)
-            target[(world.Y * width + world.X) / 2] =
-                tile[local.Y * TileSize + local.X] | tile[local.Y * TileSize + local.X + 1] << 16;
+        if (world.X >= width || world.Y >= height) return;
+        int index = (world.Y * width + world.X) / 2;
+        uint left = tile[local.Y * TileSize + local.X], right = tile[local.Y * TileSize + local.X + 1];
+        targetCells[index] = (left & 0xFFFF) | right << 16;
+        targetHeat[index] = left >> 16 | (right & 0xFFFF0000);
     }
 
     private static Grain Read(int2 at)
     {
         int bits = (int)tile[at.Y * TileSize + at.X];
         Grain grain;
-        grain.Element = bits & 3;
-        grain.Settled = bits >> 2 & 1;
-        grain.Shade = bits >> 4 & 3;
+        grain.Element = bits & 15;
+        grain.Settled = bits >> 4 & 1;
+        grain.Shade = bits >> 5 & 1;
         grain.Vx = bits << 21 >> 27;
         grain.Vy = bits << 16 >> 27;
+        grain.Heat = bits >> 16;
+        grain.Traits = Trait(grain.Element, 0);
         return grain;
     }
 
     private static void Write(int2 at, Grain grain)
     {
-        tile[at.Y * TileSize + at.X] = (uint)(grain.Element | grain.Settled << 2 | grain.Shade << 4
-            | (grain.Vx & 31) << 6 | (grain.Vy & 31) << 11);
+        tile[at.Y * TileSize + at.X] = (uint)(grain.Element | grain.Settled << 4 | grain.Shade << 5
+            | (grain.Vx & 31) << 6 | (grain.Vy & 31) << 11 | grain.Heat << 16);
     }
+
+    private static uint Trait(int element, int word) => traitTable[element * TraitWords.WordsPerElement + word];
+
+    private static bool Is(Grain grain, uint flags) => (grain.Traits & flags) != 0;
+
+    private static int Rank(Grain grain) => (int)(grain.Traits & 15);
+
+    private static int TerminalSpeed(Grain grain) => (int)(grain.Traits >> 4 & 15);
+
+    private static int SinkSpeed(Grain grain) => (int)(grain.Traits >> 8 & 15);
+
+    private static int SlideSpeed(Grain grain) => (int)(grain.Traits >> 12 & 15);
+
+    private static int Conductivity(Grain grain) => (int)(grain.Traits >> 16 & 127);
+
+    private static bool CanDisplace(Grain self, Grain other) => Is(self, Movable) && Rank(other) < Rank(self);
+
+    private static int LowHalf(uint word) => (int)(word << 16) >> 16;
+
+    private static int HighHalf(uint word) => (int)word >> 16;
 
     private static uint Mix(uint h)
     {
@@ -142,18 +189,77 @@ internal readonly partial struct TileShader(
         return (int)h;
     }
 
-    private static bool IsMovable(int element) => element == Water || element == Sand;
+    private static int Approach(int speed, int target) => speed + Hlsl.Sign(target - speed);
 
-    private static int Damp(int speed) => speed - Hlsl.Sign(speed);
+    /// <summary>Heat that flows from a to b.</summary>
+    private static int HeatFlow(Grain a, Grain b)
+    {
+        int difference = a.Heat - b.Heat;
+        return Hlsl.Sign(difference) * (Hlsl.Abs(difference) * Hlsl.Min(Conductivity(a), Conductivity(b)) >> 8);
+    }
 
-    private void Forces(int2 world, int2 local, uint tick)
+    private void Forces(int2 world, int2 local, int2 wind, uint tick)
     {
         Grain self = Read(local);
-        if (self.Settled != 0 || !IsMovable(self.Element)) return;
+        bool active = Is(self, Movable) && self.Settled == 0;
+        uint limits = Trait(self.Element, 3);
+        if (!active && self.Heat == 0 && self.Heat < LowHalf(limits) && self.Heat > HighHalf(limits)) return;
 
         int noise = Noise(world, tick, 0);
-        if ((noise & 3) == 0) self.Vy = Hlsl.Min(self.Vy + 1, self.Element == Sand ? 15 : 12);
-        if ((noise >> 2 & (self.Element == Sand ? 31 : 127)) == 0) self.Vx = Damp(self.Vx);
+        if (self.Heat != 0)
+        {
+            int loss = (Hlsl.Abs(self.Heat) * HighHalf(Trait(self.Element, 2)) >> 16) + ((noise >> 9 & 7) == 0 ? 1 : 0);
+            self.Heat -= Hlsl.Sign(self.Heat) * loss;
+        }
+
+        uint rarities = Trait(self.Element, 1);
+        if (active)
+        {
+            if ((noise & 3) == 0)
+            {
+                if (Is(self, Gas))
+                {
+                    if (self.Vy > -TerminalSpeed(self)) self.Vy--;
+                }
+                else if (self.Vy < TerminalSpeed(self)) self.Vy++;
+            }
+            if ((noise >> 2 & (int)(rarities & 255)) == 0)
+            {
+                self.Vx = Approach(self.Vx, wind.X);
+                if (Is(self, Light)) self.Vy = Approach(self.Vy, wind.Y);
+            }
+            if (Is(self, Light) && (noise >> 12 & 7) == 0)
+                self.Vx = Hlsl.Clamp(self.Vx + ((noise >> 15) != 0 ? 2 : -2), -15, 15);
+        }
+
+        int becomes = -1, newHeat = KeepHeat;
+        if (self.Heat >= LowHalf(limits))
+        {
+            int burnHeat = (int)(rarities >> 8 & 255);
+            if (burnHeat > 0 && self.Heat < FlameHeat) self.Heat = Hlsl.Min(self.Heat + burnHeat, FlameHeat);
+            if ((noise & (int)(rarities >> 16 & 255)) == 0)
+            {
+                becomes = (int)(Trait(self.Element, 2) & 15);
+                newHeat = LowHalf(Trait(self.Element, 4));
+            }
+        }
+        else if (self.Heat <= HighHalf(limits) && (noise & (int)(rarities >> 24)) == 0)
+        {
+            becomes = (int)(Trait(self.Element, 2) >> 4 & 15);
+            newHeat = HighHalf(Trait(self.Element, 4));
+        }
+
+        if (becomes >= 0)
+        {
+            self.Element = becomes;
+            self.Settled = 0;
+            if (newHeat != KeepHeat) self.Heat = newHeat;
+            if ((Trait(becomes, 0) & Movable) == 0)
+            {
+                self.Vx = 0;
+                self.Vy = 0;
+            }
+        }
         Write(local, self);
     }
 
@@ -162,52 +268,56 @@ internal readonly partial struct TileShader(
         if (local.Y + 1 >= TileSize) return;
         int2 localBelow = local + new int2(0, 1);
         Grain top = Read(local), bottom = Read(localBelow);
-        if (!IsMovable(top.Element) && !IsMovable(bottom.Element)) return;
+        if (!Is(top, Movable) && !Is(bottom, Movable) && top.Heat == 0 && bottom.Heat == 0) return;
 
         int noise = Noise(world, tick, pass);
         int roll = noise & 15;
+        int sign = (noise >> 5 & 1) != 0 ? 1 : -1;
         bool swap = false;
 
-        if (IsMovable(top.Element) && bottom.Element < top.Element)
+        int flow = HeatFlow(top, bottom);
+        top.Heat -= flow;
+        bottom.Heat += flow;
+        if (top.Element == 0 && bottom.Element == 0 && bottom.Heat - top.Heat > ConvectionThreshold && (noise >> 13 & 1) != 0)
+        {
+            int heat = top.Heat;
+            top.Heat = bottom.Heat;
+            bottom.Heat = heat;
+        }
+
+        if (CanDisplace(top, bottom))
         {
             top.Settled = 0;
-            swap = top.Vy > 0 && top.Vy >= roll && (bottom.Element == Empty || (noise >> 4 & 1) != 0);
-            if (swap && bottom.Element != Empty)
+            swap = top.Vy > 0 && top.Vy >= roll && (Is(bottom, Thin) || Is(top, Heavy) || (noise >> 4 & 1) != 0);
+            if (swap && !Is(bottom, Thin))
             {
                 bottom.Settled = 0;
                 bottom.Vy = -(top.Vy >> 2);
-                top.Vy = Hlsl.Min(top.Vy, 6);
-                top.Vx = Damp(top.Vx);
+                top.Vy = Hlsl.Min(top.Vy, SinkSpeed(top));
+                top.Vx = Approach(top.Vx, 0);
             }
         }
         else
         {
-            int speedBelow = bottom.Vy;
+            int speedAbove = top.Vy, speedBelow = bottom.Vy;
             if (speedBelow < 0)
             {
-                if (top.Element != Empty) bottom.Vy = 0;
-                else swap = -speedBelow >= roll;
+                if (speedAbove < -1) bottom.Vy = Hlsl.Max(speedAbove, speedBelow);
+                else if (top.Element == 0) swap = -speedBelow >= roll;
+                else
+                {
+                    bottom.Vy = 0;
+                    if (Is(bottom, Gas) && bottom.Vx == 0) bottom.Vx = sign * 3;
+                }
             }
 
-            if (IsMovable(top.Element) && top.Vy >= 0)
+            if (Is(top, Movable) && top.Vy >= 0)
             {
                 if (speedBelow > 1) top.Vy = Hlsl.Min(top.Vy, speedBelow);
                 else
                 {
-                    int impact = top.Vy;
                     top.Vy = 0;
-                    if (impact >= 3)
-                    {
-                        int scatter = top.Element == Sand ? impact >> 2 : impact >> 1;
-                        top.Vx = Hlsl.Clamp(top.Vx + ((noise >> 5 & 1) != 0 ? scatter : -scatter), -15, 15);
-                        if (top.Element == Water && impact >= 8 && (noise >> 9 & 7) == 0) top.Vy = -(impact >> 1);
-                        if (top.Element == Sand && impact >= 6 && bottom.Element == Sand) bottom.Settled = 0;
-                    }
-                    else
-                    {
-                        if (top.Element == Sand && (noise >> 6 & 1) != 0) top.Vx = Damp(top.Vx);
-                        if (top.Vx == 0 && (noise >> 7 & 3) == 0) top.Settled = 1;
-                    }
+                    if (!Is(top, Gas)) Land(ref top, ref bottom, speedAbove, noise, sign);
                 }
             }
         }
@@ -224,6 +334,20 @@ internal readonly partial struct TileShader(
         }
     }
 
+    private static void Land(ref Grain self, ref Grain below, int impact, int noise, int sign)
+    {
+        bool isPowder = Is(self, Powder);
+        if (impact >= 3)
+        {
+            self.Vx = Hlsl.Clamp(self.Vx + sign * (isPowder ? impact >> 2 : impact >> 1), -15, 15);
+            if (!isPowder && impact >= 8 && (noise >> 9 & 7) == 0) self.Vy = -(impact >> 1);
+            if (isPowder && impact >= 6 && below.Element == self.Element) below.Settled = 0;
+            return;
+        }
+        if (isPowder && (noise >> 6 & 1) != 0) self.Vx = Approach(self.Vx, 0);
+        if (self.Vx == 0 && (noise >> 7 & 3) == 0) self.Settled = 1;
+    }
+
     private void Diagonal(int2 world, int2 local, uint tick)
     {
         if (local.X + 1 >= TileSize || local.Y + 1 >= TileSize) return;
@@ -235,27 +359,28 @@ internal readonly partial struct TileShader(
 
     private static void SlideOrSqueeze(int2 selfAt, int2 belowAt, int2 besideAt, int2 targetAt, int direction, int noise)
     {
-        Grain self = Read(selfAt), below = Read(belowAt), target = Read(targetAt);
-        if (!IsMovable(self.Element) || self.Vy < 0) return;
-        if (below.Element < self.Element || target.Element >= self.Element) return;
+        Grain self = Read(selfAt);
+        if (!Is(self, Powder | Liquid) || self.Vy < 0) return;
+        Grain below = Read(belowAt), target = Read(targetAt);
+        if (CanDisplace(self, below) || !CanDisplace(self, target)) return;
 
-        if (Read(besideAt).Element < self.Element)
+        if (CanDisplace(self, Read(besideAt)))
         {
-            if (self.Element == Sand)
+            if (Is(self, Powder))
             {
                 bool slips = self.Settled != 0 ? (noise & 15) == 0 : (noise & 3) != 0;
-                if (!slips || (target.Element != Empty && (noise >> 6 & 1) == 0)) return;
+                if (!slips || (!Is(target, Thin) && !Is(self, Heavy) && (noise >> 6 & 1) == 0)) return;
             }
             self.Settled = 0;
-            self.Vx = direction * Hlsl.Max(Hlsl.Abs(self.Vx), self.Element == Sand ? 2 : 8);
+            self.Vx = direction * Hlsl.Max(Hlsl.Abs(self.Vx), SlideSpeed(self));
             target.Settled = 0;
             Write(selfAt, target);
             Write(targetAt, self);
         }
-        else if (self.Element == Water && below.Element == Water)
+        else if (Is(self, Liquid) && below.Element == self.Element)
         {
             below.Settled = 0;
-            below.Vx = direction * 8;
+            below.Vx = direction * SlideSpeed(self);
             Write(belowAt, below);
         }
     }
@@ -265,57 +390,39 @@ internal readonly partial struct TileShader(
         if (local.X + 1 >= TileSize) return;
         int2 localRight = local + new int2(1, 0);
         Grain left = Read(local), right = Read(localRight);
-        if (left.Vx == 0 && right.Vx == 0) return;
+        if (left.Vx == 0 && right.Vx == 0 && left.Heat == 0 && right.Heat == 0) return;
+
+        int flow = HeatFlow(left, right);
+        left.Heat -= flow;
+        right.Heat += flow;
 
         bool swap = false;
-        if (left.Element == Water && right.Element == Water)
+        if (left.Element == right.Element && Is(left, Fluid))
         {
-            if (left.Vx <= right.Vx) return;
-            int speed = left.Vx;
-            left.Vx = right.Vx;
-            right.Vx = speed;
-            if (left.Vx != 0) left.Settled = 0;
-            if (right.Vx != 0) right.Settled = 0;
+            if (left.Vx > right.Vx)
+            {
+                int speed = left.Vx;
+                left.Vx = right.Vx;
+                right.Vx = speed;
+                if (left.Vx != 0) left.Settled = 0;
+                if (right.Vx != 0) right.Settled = 0;
+            }
         }
+        else if (left.Vx > 0 && CanDisplace(left, right)) swap = Push(ref left, ref right, Noise(world, tick, pass));
+        else if (right.Vx < 0 && CanDisplace(right, left)) swap = Push(ref right, ref left, Noise(world, tick, pass));
         else
         {
-            int noise = Noise(world, tick, pass);
-            int roll = noise & 15;
-            bool wades = (noise >> 4 & 1) != 0;
-            bool leftPushes = left.Vx > 0, rightPushes = right.Vx < 0;
-
-            if (leftPushes && right.Element < left.Element)
+            bool samePowder = left.Element == right.Element && Is(left, Powder);
+            int leftSpeed = left.Vx, rightSpeed = right.Vx;
+            if (leftSpeed > 0)
             {
-                swap = left.Vx >= roll && (right.Element == Empty || wades);
-                if (swap && right.Element != Empty)
-                {
-                    right.Settled = 0;
-                    left.Vx = Damp(left.Vx);
-                }
+                if (samePowder && leftSpeed >= 3) right.Settled = 0;
+                left.Vx = Is(left, Fluid) ? -leftSpeed : 0;
             }
-            else if (rightPushes && left.Element < right.Element)
+            if (rightSpeed < 0)
             {
-                swap = -right.Vx >= roll && (left.Element == Empty || wades);
-                if (swap && left.Element != Empty)
-                {
-                    left.Settled = 0;
-                    right.Vx = Damp(right.Vx);
-                }
-            }
-            else
-            {
-                bool bothSand = left.Element == Sand && right.Element == Sand;
-                int leftSpeed = left.Vx, rightSpeed = right.Vx;
-                if (leftPushes)
-                {
-                    if (bothSand && leftSpeed >= 3) right.Settled = 0;
-                    left.Vx = left.Element == Water ? -leftSpeed : 0;
-                }
-                if (rightPushes)
-                {
-                    if (bothSand && rightSpeed <= -3) left.Settled = 0;
-                    right.Vx = right.Element == Water ? -rightSpeed : 0;
-                }
+                if (samePowder && rightSpeed <= -3) left.Settled = 0;
+                right.Vx = Is(right, Fluid) ? -rightSpeed : 0;
             }
         }
 
@@ -329,5 +436,16 @@ internal readonly partial struct TileShader(
             Write(local, left);
             Write(localRight, right);
         }
+    }
+
+    /// <summary>Returns whether the two trade places.</summary>
+    private static bool Push(ref Grain self, ref Grain other, int noise)
+    {
+        if (Hlsl.Abs(self.Vx) < (noise & 15)) return false;
+        if (Is(other, Thin)) return true;
+        if (!Is(self, Heavy) && (noise >> 4 & 1) == 0) return false;
+        other.Settled = 0;
+        self.Vx = Approach(self.Vx, 0);
+        return true;
     }
 }

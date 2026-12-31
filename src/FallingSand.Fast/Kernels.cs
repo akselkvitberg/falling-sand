@@ -3,112 +3,218 @@ using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using FallingSand.Core;
 using static System.Runtime.Intrinsics.Vector256;
+using static FallingSand.Fast.Lanes;
+using Flag = FallingSand.Fast.Traits.Flag;
 using V = System.Runtime.Intrinsics.Vector256<short>;
 
 namespace FallingSand.Fast;
 
+/// <summary>One row of the world: packed cells, and the heat of each.</summary>
+internal readonly unsafe struct Row(short* cells, short* heat)
+{
+    public readonly short* Cells = cells, Heat = heat;
+}
+
 /// <summary>
-/// The rules, 16 pairs at a time. Each method mirrors a method of the readable solver's Rules class;
+/// The rules, 16 pairs at a time. Each method mirrors the readable solver's MotionRules and HeatRules;
 /// conditions become masks (all ones for true) and assignments become selects.
 /// Every kernel processes one row, or pair of rows, over a range of whole chunks.
 /// </summary>
 internal static unsafe class Kernels
 {
     public const int ChunkSize = 64;
-    private const int Lanes = 16;
 
-    // Column of each pair's left cell after two vectors have been split by SplitPairs.
-    private static readonly V PairColumns = Create(0, 2, 4, 6, 16, 18, 20, 22, 8, 10, 12, 14, 24, 26, 28, 30);
+    private static readonly Vector256<byte> Ranks = Table(Traits.Rank), Flags = Table(Traits.Flags);
+    private static readonly Vector256<byte> TerminalSpeeds = Table(Traits.TerminalSpeed), DragRarities = Table(Traits.DragRarity);
+    private static readonly Vector256<byte> SinkSpeeds = Table(Traits.SinkSpeed), SlideSpeeds = Table(Traits.SlideSpeed);
+    private static readonly Vector256<byte> Conductivities = Table(Traits.Conductivity), BurnHeats = Table(Traits.BurnHeat);
+    private static readonly Vector256<byte> HotBecomes = Table(Traits.HotBecomes), ColdBecomes = Table(Traits.ColdBecomes);
+    private static readonly Vector256<byte> HotRarities = Table(Traits.HotRarity), ColdRarities = Table(Traits.ColdRarity);
+    private static readonly Vector256<byte> HeatLossLow = LowTable(Traits.HeatLoss), HeatLossHigh = HighTable(Traits.HeatLoss);
+    private static readonly Vector256<byte> HotLimitLow = LowTable(Traits.HotLimit), HotLimitHigh = HighTable(Traits.HotLimit);
+    private static readonly Vector256<byte> ColdLimitLow = LowTable(Traits.ColdLimit), ColdLimitHigh = HighTable(Traits.ColdLimit);
+    private static readonly Vector256<byte> HotNewHeatLow = LowTable(Traits.HotNewHeat), HotNewHeatHigh = HighTable(Traits.HotNewHeat);
+    private static readonly Vector256<byte> ColdNewHeatLow = LowTable(Traits.ColdNewHeat), ColdNewHeatHigh = HighTable(Traits.ColdNewHeat);
+    private static readonly int FlameHeat = Materials.FlameHeat;
 
-    /// <summary>Gravity and drag. Sets the activity flag of each chunk that contains an unsettled grain.</summary>
-    public static void Forces(ushort* row, int firstChunk, int lastChunk, uint rowSeed, byte* activity)
+    // Repeats each of four 16-bit values four times.
+    private static readonly Vector256<byte> SpreadByFour = Create(
+        (byte)0, 1, 0, 1, 0, 1, 0, 1, 2, 3, 2, 3, 2, 3, 2, 3, 4, 5, 4, 5, 4, 5, 4, 5, 6, 7, 6, 7, 6, 7, 6, 7);
+
+    /// <summary>
+    /// Heat loss, gravity, wind and phase changes. Sets the activity flag of each chunk that contains an
+    /// unsettled grain, a cell that is not at ambient temperature, or one that is due to change.
+    /// </summary>
+    /// <param name="windX">Wind for this row, one value per 4 cells, or null if the air is still.</param>
+    public static void Forces(Row row, int firstChunk, int lastChunk, uint rowSeed, short* windX, short* windY, byte* activity)
     {
         for (int chunk = firstChunk; chunk < lastChunk; chunk++)
         {
             V anyActive = V.Zero;
-            for (int x = chunk * ChunkSize; x < (chunk + 1) * ChunkSize; x += Lanes)
+            for (int x = chunk * ChunkSize; x < (chunk + 1) * ChunkSize; x += Lanes.Count)
             {
-                V cell = Load((short*)row + x);
+                V cell = Load(row.Cells + x), heat = Load(row.Heat + x);
                 V element = cell & N(PackedCell.ElementMask);
-                V active = IsMovable(element) & Same(cell & N(PackedCell.SettledBit), V.Zero);
-                if (active == V.Zero) continue;
-                anyActive |= active;
+                V flags = Lookup(Flags, element);
+                V active = HasBit(flags, (int)Flag.Movable) & IsZero(cell & N(PackedCell.SettledBit));
+                V hotLimit = Lookup(HotLimitLow, HotLimitHigh, element), coldLimit = Lookup(ColdLimitLow, ColdLimitHigh, element);
+                V busy = active | heat | ~LessThan(heat, hotLimit) | ~GreaterThan(heat, coldLimit);
+                if (busy == V.Zero) continue;
+                anyActive |= busy;
 
                 V noise = NoiseAt(rowSeed, Create((short)x) + V.Indices);
-                V isSand = Same(element, N(ElementId.Sand));
-                V vx = Vx(cell), vy = Vy(cell);
 
-                // Terminal speed: water 12, sand 15.
-                V terminal = N(12) + (isSand & N(3));
-                V gravity = active & Same(noise & N(3), V.Zero) & LessThan(vy, terminal);
-                vy -= gravity;
+                if (heat != V.Zero)
+                {
+                    V loss = Avx2.MultiplyHigh(Abs(heat), Lookup(HeatLossLow, HeatLossHigh, element));
+                    loss -= IsZero(noise & N(7 << 9));
+                    heat -= WithSign(loss, heat);
+                }
 
-                V dragMask = ConditionalSelect(isSand, N(31 << 2), N(127 << 2));
-                V drag = active & Same(noise & dragMask, V.Zero);
-                vx = ConditionalSelect(drag, Damp(vx), vx);
+                if (active != V.Zero)
+                {
+                    V vx = Vx(cell), vy = Vy(cell);
+                    V isGas = HasBit(flags, (int)Flag.Gas), isLight = HasBit(flags, (int)Flag.Light);
+                    V terminal = Lookup(TerminalSpeeds, element);
+                    V gravity = active & IsZero(noise & N(3));
+                    vy -= gravity & ~isGas & LessThan(vy, terminal);
+                    vy += gravity & isGas & GreaterThan(vy, -terminal);
 
-                Rebuild(cell, vx, vy).Store((short*)row + x);
+                    V windXHere = V.Zero, windYHere = V.Zero;
+                    if (windX != null)
+                    {
+                        windXHere = Avx2.Shuffle(Create(*(long*)(windX + x / 4)).AsByte(), SpreadByFour).AsInt16();
+                        windYHere = Avx2.Shuffle(Create(*(long*)(windY + x / 4)).AsByte(), SpreadByFour).AsInt16();
+                    }
+                    V drag = active & IsZero(noise >>> 2 & Lookup(DragRarities, element));
+                    vx = ConditionalSelect(drag, Approach(vx, windXHere), vx);
+                    vy = ConditionalSelect(drag & isLight, Approach(vy, windYHere), vy);
+
+                    V wanders = active & isLight & IsZero(noise & N(7 << 12));
+                    vx += wanders & ConditionalSelect(noise >> 15, N(2), N(-2));
+                    cell = Rebuild(cell, Min(Max(vx, N(-15)), N(15)), vy);
+                }
+
+                V hot = ~LessThan(heat, hotLimit);
+                V cold = ~hot & ~GreaterThan(heat, coldLimit);
+                if ((hot | cold) != V.Zero) ChangePhase(ref cell, ref heat, element, hot, cold, noise);
+
+                cell.Store(row.Cells + x);
+                heat.Store(row.Heat + x);
             }
             if (anyActive != V.Zero) activity[chunk] = 1;
         }
     }
 
-    /// <summary>Falling, sinking, rising and landing.</summary>
-    public static void Vertical(ushort* topRow, ushort* bottomRow, int firstChunk, int lastChunk, uint rowSeed)
+    private static void ChangePhase(ref V cell, ref V heat, V element, V hot, V cold, V noise)
     {
-        for (int x = firstChunk * ChunkSize; x < lastChunk * ChunkSize; x += Lanes)
+        V burnHeat = Lookup(BurnHeats, element);
+        V burns = hot & LessThan(heat, N(FlameHeat)) & ~IsZero(burnHeat);
+        heat = ConditionalSelect(burns, Min(heat + burnHeat, N(FlameHeat)), heat);
+
+        V fromHot = hot & IsZero(noise & Lookup(HotRarities, element));
+        V fromCold = cold & IsZero(noise & Lookup(ColdRarities, element));
+        V changes = fromHot | fromCold;
+        if (changes == V.Zero) return;
+
+        V becomes = ConditionalSelect(fromHot, Lookup(HotBecomes, element), Lookup(ColdBecomes, element));
+        V newHeat = ConditionalSelect(fromHot,
+            Lookup(HotNewHeatLow, HotNewHeatHigh, element), Lookup(ColdNewHeatLow, ColdNewHeatHigh, element));
+        heat = ConditionalSelect(changes & ~Same(newHeat, N(Traits.KeepHeat)), newHeat, heat);
+
+        V keepsSpeed = HasBit(Lookup(Flags, becomes), (int)Flag.Movable);
+        V kept = cell & (N(1 << PackedCell.ShadeShift) | keepsSpeed & N(PackedCell.VxMask | PackedCell.VyMask));
+        cell = ConditionalSelect(changes, kept | becomes, cell);
+    }
+
+    /// <summary>Heat exchange between rows, then falling, sinking, rising and landing.</summary>
+    public static void Vertical(Row topRow, Row bottomRow, int firstChunk, int lastChunk, uint rowSeed)
+    {
+        for (int x = firstChunk * ChunkSize; x < lastChunk * ChunkSize; x += Lanes.Count)
         {
-            V top = Load((short*)topRow + x), bottom = Load((short*)bottomRow + x);
+            V top = Load(topRow.Cells + x), bottom = Load(bottomRow.Cells + x);
+            V topHeat = Load(topRow.Heat + x), bottomHeat = Load(bottomRow.Heat + x);
             V topElement = top & N(PackedCell.ElementMask), bottomElement = bottom & N(PackedCell.ElementMask);
-            V topMovable = IsMovable(topElement);
-            V falls = topMovable & LessThan(bottomElement, topElement);
-            if ((falls | IsActive(top, topMovable) | IsActive(bottom, IsMovable(bottomElement))) == V.Zero) continue;
+            V topFlags = Lookup(Flags, topElement), bottomFlags = Lookup(Flags, bottomElement);
+            V topRank = Lookup(Ranks, topElement), bottomRank = Lookup(Ranks, bottomElement);
+            V topMovable = HasBit(topFlags, (int)Flag.Movable);
+            V falls = topMovable & LessThan(bottomRank, topRank);
+
+            bool hasHeat = (topHeat | bottomHeat) != V.Zero;
+            bool hasMotion = (falls | IsActive(top, topMovable) | IsActive(bottom, HasBit(bottomFlags, (int)Flag.Movable))) != V.Zero;
+            if (!hasHeat && !hasMotion) continue;
 
             V noise = NoiseAt(rowSeed, Create((short)x) + V.Indices);
+            V topEmpty = IsZero(topElement), bottomEmpty = IsZero(bottomElement);
+            if (hasHeat)
+            {
+                ExchangeHeat(ref topHeat, ref bottomHeat, topElement, bottomElement);
+                V convects = topEmpty & bottomEmpty & HasBit(noise, 1 << 13)
+                    & GreaterThan(bottomHeat - topHeat, N(2 * Heat.UnitsPerDegree));
+                (topHeat, bottomHeat) = (ConditionalSelect(convects, bottomHeat, topHeat), ConditionalSelect(convects, topHeat, bottomHeat));
+            }
+            if (!hasMotion)
+            {
+                topHeat.Store(topRow.Heat + x);
+                bottomHeat.Store(bottomRow.Heat + x);
+                continue;
+            }
+
             V roll = noise & N(15);
-            V topVx = Vx(top), topVy = Vy(top), bottomVy = Vy(bottom);
-            V bottomEmpty = Same(bottomElement, V.Zero), topEmpty = Same(topElement, V.Zero);
-            V topIsSand = Same(topElement, N(ElementId.Sand));
+            V topVx = Vx(top), topVy = Vy(top), bottomVx = Vx(bottom), bottomVy = Vy(bottom);
+            V topIsPowder = HasBit(topFlags, (int)Flag.Powder), topIsLiquid = HasBit(topFlags, (int)Flag.Liquid);
+            V sign = HasBit(noise, 1 << 5);
 
             // Fall
-            V moves = falls & GreaterThan(topVy, V.Zero) & ~GreaterThan(roll, topVy) & (bottomEmpty | HasBit(noise, 4));
-            V sinks = moves & ~bottomEmpty;
+            V bottomThin = HasBit(bottomFlags, (int)Flag.Thin);
+            V moves = falls & GreaterThan(topVy, V.Zero) & ~GreaterThan(roll, topVy)
+                & (bottomThin | HasBit(topFlags, (int)Flag.Heavy) | HasBit(noise, 1 << 4));
+            V sinks = moves & ~bottomThin;
 
-            // Rise, or bump against whatever is above
+            // Rise, follow whatever rises above, or bump against it
             V rising = ~falls & LessThan(bottomVy, V.Zero);
+            V trails = rising & LessThan(topVy, N(-1));
+            V bumps = rising & ~trails & ~topEmpty;
             V rises = rising & topEmpty & ~GreaterThan(roll, -bottomVy);
-            V bumps = rising & ~topEmpty;
+            V spreads = bumps & HasBit(bottomFlags, (int)Flag.Gas) & IsZero(bottomVx);
 
             // Land
             V meets = ~falls & topMovable & ~LessThan(topVy, V.Zero);
             V follows = meets & GreaterThan(bottomVy, N(1));
             V lands = meets & ~follows;
-            V impacts = lands & GreaterThan(topVy, N(2));
-            V rests = lands & ~impacts;
+            V impacts = lands & (topIsPowder | topIsLiquid) & GreaterThan(topVy, N(2));
+            V rests = lands & (topIsPowder | topIsLiquid) & ~impacts;
 
-            V scatter = ConditionalSelect(topIsSand, topVy >> 2, topVy >> 1);
-            V scattered = Min(Max(topVx + ConditionalSelect(HasBit(noise, 5), scatter, -scatter), N(-15)), N(15));
-            V splashes = impacts & ~topIsSand & GreaterThan(topVy, N(7)) & Same(noise & N(7 << 9), V.Zero);
-            V loosens = impacts & topIsSand & GreaterThan(topVy, N(5)) & Same(bottomElement, topElement);
+            V scatter = ConditionalSelect(topIsPowder, topVy >> 2, topVy >> 1);
+            V scattered = Min(Max(topVx + ConditionalSelect(sign, scatter, -scatter), N(-15)), N(15));
+            V splashes = impacts & topIsLiquid & GreaterThan(topVy, N(7)) & IsZero(noise & N(7 << 9));
+            V loosens = impacts & topIsPowder & GreaterThan(topVy, N(5)) & Same(bottomElement, topElement);
 
-            V damped = sinks | (rests & topIsSand & HasBit(noise, 6));
-            V newTopVx = ConditionalSelect(impacts, scattered, ConditionalSelect(damped, Damp(topVx), topVx));
-            V settles = rests & Same(newTopVx, V.Zero) & Same(noise & N(3 << 7), V.Zero);
+            V damped = sinks | rests & topIsPowder & HasBit(noise, 1 << 6);
+            V newTopVx = ConditionalSelect(impacts, scattered, ConditionalSelect(damped, Approach(topVx, V.Zero), topVx));
+            V settles = rests & IsZero(newTopVx) & IsZero(noise & N(3 << 7));
 
-            V newTopVy = ConditionalSelect(sinks, Min(topVy, N(6)), topVy);
+            V newTopVy = ConditionalSelect(sinks, Min(topVy, Lookup(SinkSpeeds, topElement)), topVy);
             newTopVy = ConditionalSelect(follows, Min(topVy, bottomVy), newTopVy);
             newTopVy = AndNot(newTopVy, lands);
             newTopVy = ConditionalSelect(splashes, -(topVy >> 1), newTopVy);
-            V newBottomVy = ConditionalSelect(sinks, -(topVy >> 2), AndNot(bottomVy, bumps));
 
-            top = Rebuild(AndNot(top, falls & N(PackedCell.SettledBit)), newTopVx, newTopVy)
-                | settles & N(PackedCell.SettledBit);
-            bottom = AndNot(bottom, (sinks | loosens) & N(PackedCell.SettledBit));
-            bottom = bottom & N(~PackedCell.VyMask) | newBottomVy << PackedCell.VyShift;
+            V newBottomVx = ConditionalSelect(spreads, ConditionalSelect(sign, N(3), N(-3)), bottomVx);
+            V newBottomVy = ConditionalSelect(sinks, -(topVy >> 2), AndNot(bottomVy, bumps));
+            newBottomVy = ConditionalSelect(trails, Max(topVy, bottomVy), newBottomVy);
+
+            V settledBit = N(PackedCell.SettledBit);
+            top = Rebuild(AndNot(top, falls & settledBit), newTopVx, newTopVy) | settles & settledBit;
+            bottom = Rebuild(AndNot(bottom, (sinks | loosens) & settledBit), newBottomVx, newBottomVy);
 
             V swap = moves | rises;
-            ConditionalSelect(swap, bottom, top).Store((short*)topRow + x);
-            ConditionalSelect(swap, top, bottom).Store((short*)bottomRow + x);
+            ConditionalSelect(swap, bottom, top).Store(topRow.Cells + x);
+            ConditionalSelect(swap, top, bottom).Store(bottomRow.Cells + x);
+            if (hasHeat)
+            {
+                ConditionalSelect(swap, bottomHeat, topHeat).Store(topRow.Heat + x);
+                ConditionalSelect(swap, topHeat, bottomHeat).Store(bottomRow.Heat + x);
+            }
         }
     }
 
@@ -117,67 +223,80 @@ internal static unsafe class Kernels
     /// the range. Sets the activity flag of chunks where a slide is possible.
     /// </summary>
     public static void Diagonal(
-        ushort* topRow, ushort* bottomRow, int firstChunk, int lastChunk, int offset, uint rowSeed, byte* activity)
+        Row topRow, Row bottomRow, int firstChunk, int lastChunk, int offset, uint rowSeed, byte* activity)
     {
         // With an offset, one extra step covers the blocks that straddle the right edge of the range.
         int end = lastChunk * ChunkSize - offset;
-        for (int x = firstChunk * ChunkSize - offset; x < end; x += 2 * Lanes)
+        for (int x = firstChunk * ChunkSize - offset; x < end; x += 2 * Lanes.Count)
             DiagonalStep(topRow, bottomRow, x, rowSeed, activity + (x + offset) / ChunkSize);
         if (offset != 0)
             DiagonalStep(topRow, bottomRow, end, rowSeed, activity + lastChunk - 1);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void DiagonalStep(ushort* topRow, ushort* bottomRow, int x, uint rowSeed, byte* activity)
+    private static void DiagonalStep(Row topRow, Row bottomRow, int x, uint rowSeed, byte* activity)
     {
-        var (topLeft, topRight) = SplitPairs(topRow + x);
-        var (bottomLeft, bottomRight) = SplitPairs(bottomRow + x);
+        var (topLeft, topRight) = SplitPairs(topRow.Cells + x);
+        var (bottomLeft, bottomRight) = SplitPairs(bottomRow.Cells + x);
 
         V right = CanLeaveColumn(topLeft, bottomLeft, bottomRight);
         V left = CanLeaveColumn(topRight, bottomRight, bottomLeft);
         if ((right | left) == V.Zero) return;
 
         V noise = NoiseAt(rowSeed, Create((short)x) + PairColumns);
-        V slides = SlideOrSqueeze(ref topLeft, ref bottomLeft, topRight, ref bottomRight, right, N(1), noise)
-                 | SlideOrSqueeze(ref topRight, ref bottomRight, topLeft, ref bottomLeft, left, N(-1), noise);
-        if (slides == V.Zero) return;
+        V changes = SlideOrSqueeze(ref topLeft, ref bottomLeft, topRight, ref bottomRight, right, N(1), noise, out V slidesRight)
+                  | SlideOrSqueeze(ref topRight, ref bottomRight, topLeft, ref bottomLeft, left, N(-1), noise, out V slidesLeft);
+        if (changes == V.Zero) return;
 
         *activity = 1;
-        JoinPairs(topLeft, topRight, topRow + x);
-        JoinPairs(bottomLeft, bottomRight, bottomRow + x);
+        JoinPairs(topLeft, topRight, topRow.Cells + x);
+        JoinPairs(bottomLeft, bottomRight, bottomRow.Cells + x);
+        if ((slidesRight | slidesLeft) == V.Zero) return;
+
+        var (topLeftHeat, topRightHeat) = SplitPairs(topRow.Heat + x);
+        var (bottomLeftHeat, bottomRightHeat) = SplitPairs(bottomRow.Heat + x);
+        JoinPairs(
+            ConditionalSelect(slidesRight, bottomRightHeat, topLeftHeat),
+            ConditionalSelect(slidesLeft, bottomLeftHeat, topRightHeat), topRow.Heat + x);
+        JoinPairs(
+            ConditionalSelect(slidesLeft, topRightHeat, bottomLeftHeat),
+            ConditionalSelect(slidesRight, topLeftHeat, bottomRightHeat), bottomRow.Heat + x);
     }
 
-    /// <summary>Supported from below, not moving up, and with a lighter cell diagonally below.</summary>
+    /// <summary>A powder or liquid that is supported from below, not moving up, and heavier than the cell diagonally below.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static V CanLeaveColumn(V self, V below, V target)
     {
         V element = self & N(PackedCell.ElementMask);
-        return IsMovable(element)
+        V rank = Lookup(Ranks, element);
+        return HasBit(Lookup(Flags, element), (int)(Flag.Powder | Flag.Liquid))
             & ~LessThan(self, V.Zero) // Vy is the topmost field, so its sign is the sign of the lane.
-            & ~LessThan(below & N(PackedCell.ElementMask), element)
-            & LessThan(target & N(PackedCell.ElementMask), element);
+            & ~LessThan(Lookup(Ranks, below & N(PackedCell.ElementMask)), rank)
+            & LessThan(Lookup(Ranks, target & N(PackedCell.ElementMask)), rank);
     }
 
     /// <summary>Returns the lanes where something moved or could have moved.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static V SlideOrSqueeze(ref V self, ref V below, V beside, ref V target, V candidates, V direction, V noise)
+    private static V SlideOrSqueeze(
+        ref V self, ref V below, V beside, ref V target, V candidates, V direction, V noise, out V slides)
     {
         V settledBit = N(PackedCell.SettledBit);
         V element = self & N(PackedCell.ElementMask);
-        V isWater = Same(element, N(ElementId.Water));
-        V open = candidates & LessThan(beside & N(PackedCell.ElementMask), element);
-        V squeezes = candidates & ~open & isWater & Same(below & N(PackedCell.ElementMask), element);
+        V flags = Lookup(Flags, element);
+        V isLiquid = HasBit(flags, (int)Flag.Liquid);
+        V open = candidates & LessThan(Lookup(Ranks, beside & N(PackedCell.ElementMask)), Lookup(Ranks, element));
+        V squeezes = candidates & ~open & isLiquid & Same(below & N(PackedCell.ElementMask), element);
 
-        V isSettled = ~Same(self & settledBit, V.Zero);
-        V chance = ConditionalSelect(isSettled, Same(noise & N(15), V.Zero), ~Same(noise & N(3), V.Zero));
-        V targetEmpty = Same(target & N(PackedCell.ElementMask), V.Zero);
-        V slides = open & (isWater | chance & (targetEmpty | HasBit(noise, 6)));
+        V isSettled = HasBit(self, PackedCell.SettledBit);
+        V chance = ConditionalSelect(isSettled, IsZero(noise & N(15)), HasBit(noise, 3));
+        V targetThin = HasBit(Lookup(Flags, target & N(PackedCell.ElementMask)), (int)Flag.Thin);
+        slides = open & (isLiquid | chance & (targetThin | HasBit(flags, (int)Flag.Heavy) | HasBit(noise, 1 << 6)));
 
-        V slideSpeed = ConditionalSelect(isWater, N(8), N(2));
-        V speed = Max(Abs(Vx(self)), slideSpeed) * direction;
+        V slideSpeed = Lookup(SlideSpeeds, element);
+        V speed = WithSign(Max(Abs(Vx(self)), slideSpeed), direction);
         V moved = WithVx(AndNot(self, settledBit), speed);
         V displaced = AndNot(target, settledBit);
-        V squeezed = WithVx(AndNot(below, settledBit), N(8) * direction);
+        V squeezed = WithVx(AndNot(below, settledBit), WithSign(slideSpeed, direction));
 
         below = ConditionalSelect(squeezes, squeezed, below);
         self = ConditionalSelect(slides, displaced, self);
@@ -185,66 +304,91 @@ internal static unsafe class Kernels
         return open | squeezes;
     }
 
-    /// <summary>Rolling, flowing and sideways collisions, for pairs that start <paramref name="offset"/> cells to the left.</summary>
-    public static void Horizontal(ushort* row, int firstChunk, int lastChunk, int offset, uint rowSeed)
+    /// <summary>
+    /// Heat exchange along the row, then rolling, flowing and sideways collisions, for pairs that start
+    /// <paramref name="offset"/> cells to the left.
+    /// </summary>
+    public static void Horizontal(Row row, int firstChunk, int lastChunk, int offset, uint rowSeed)
     {
         // With an offset, one extra step covers the pair that straddles the right edge of the range.
         int end = lastChunk * ChunkSize + (offset != 0 ? 1 : 0);
-        for (int x = firstChunk * ChunkSize - offset; x < end; x += 2 * Lanes)
+        for (int x = firstChunk * ChunkSize - offset; x < end; x += 2 * Lanes.Count)
         {
-            V a = Load((short*)row + x), b = Load((short*)row + x + Lanes);
-            if (((a | b) & N(PackedCell.VxMask)) == V.Zero) continue;
+            bool hasHeat = (Load(row.Heat + x) | Load(row.Heat + x + Lanes.Count)) != V.Zero;
+            bool hasMotion = ((Load(row.Cells + x) | Load(row.Cells + x + Lanes.Count)) & N(PackedCell.VxMask)) != V.Zero;
+            if (!hasHeat && !hasMotion) continue;
 
-            var (left, right) = SplitPairs(row + x);
-            V noise = NoiseAt(rowSeed, Create((short)x) + PairColumns);
-            V roll = noise & N(15);
+            var (left, right) = SplitPairs(row.Cells + x);
             V leftElement = left & N(PackedCell.ElementMask), rightElement = right & N(PackedCell.ElementMask);
-            V leftVx = Vx(left), rightVx = Vx(right);
-            V leftWater = Same(leftElement, N(ElementId.Water)), rightWater = Same(rightElement, N(ElementId.Water));
-            V bothSand = Same(leftElement, rightElement) & Same(leftElement, N(ElementId.Sand));
-            V bothWater = leftWater & rightWater;
-
-            V leftPushes = ~bothWater & GreaterThan(leftVx, V.Zero);
-            V rightPushes = ~bothWater & LessThan(rightVx, V.Zero);
-            V leftTries = leftPushes & LessThan(rightElement, leftElement);
-            V rightTries = rightPushes & LessThan(leftElement, rightElement);
-
-            // Move
-            V fluidRoll = HasBit(noise, 4);
-            V leftMoves = leftTries & ~GreaterThan(roll, leftVx) & (Same(rightElement, V.Zero) | fluidRoll);
-            V rightMoves = rightTries & ~GreaterThan(roll, -rightVx) & (Same(leftElement, V.Zero) | fluidRoll);
-            V leftWades = leftMoves & ~Same(rightElement, V.Zero);
-            V rightWades = rightMoves & ~Same(leftElement, V.Zero);
-
-            // Get blocked: water bounces, sand stops and may loosen the sand it hit
-            V isBlocked = ~(leftTries | rightTries);
-            V leftBlocked = leftPushes & isBlocked, rightBlocked = rightPushes & isBlocked;
-            V loosensRight = leftBlocked & bothSand & GreaterThan(leftVx, N(2));
-            V loosensLeft = rightBlocked & bothSand & LessThan(rightVx, N(-2));
-
-            // Water against water: exchange speeds if approaching, which is the same as sorting them
-            V newLeftVx = ConditionalSelect(leftBlocked, -leftVx & leftWater, leftVx);
-            V newRightVx = ConditionalSelect(rightBlocked, -rightVx & rightWater, rightVx);
-            newLeftVx = ConditionalSelect(leftWades, Damp(leftVx), newLeftVx);
-            newRightVx = ConditionalSelect(rightWades, Damp(rightVx), newRightVx);
-            newLeftVx = ConditionalSelect(bothWater, Min(leftVx, rightVx), newLeftVx);
-            newRightVx = ConditionalSelect(bothWater, Max(leftVx, rightVx), newRightVx);
-
-            V settledBit = N(PackedCell.SettledBit);
-            left = WithVx(AndNot(left, (rightWades | loosensLeft | bothWater & ~Same(newLeftVx, V.Zero)) & settledBit), newLeftVx);
-            right = WithVx(AndNot(right, (leftWades | loosensRight | bothWater & ~Same(newRightVx, V.Zero)) & settledBit), newRightVx);
-
-            V swap = leftMoves | rightMoves;
-            JoinPairs(ConditionalSelect(swap, right, left), ConditionalSelect(swap, left, right), row + x);
+            V swap = V.Zero;
+            if (hasMotion)
+            {
+                swap = MoveSideways(ref left, ref right, leftElement, rightElement, NoiseAt(rowSeed, Create((short)x) + PairColumns));
+                JoinPairs(ConditionalSelect(swap, right, left), ConditionalSelect(swap, left, right), row.Cells + x);
+            }
+            if (hasHeat)
+            {
+                var (leftHeat, rightHeat) = SplitPairs(row.Heat + x);
+                ExchangeHeat(ref leftHeat, ref rightHeat, leftElement, rightElement);
+                JoinPairs(ConditionalSelect(swap, rightHeat, leftHeat), ConditionalSelect(swap, leftHeat, rightHeat), row.Heat + x);
+            }
         }
     }
 
+    /// <summary>Updates speeds and returns the pairs that must trade places.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static V N(int value) => Create((short)value);
+    private static V MoveSideways(ref V left, ref V right, V leftElement, V rightElement, V noise)
+    {
+        V roll = noise & N(15);
+        V leftFlags = Lookup(Flags, leftElement), rightFlags = Lookup(Flags, rightElement);
+        V leftRank = Lookup(Ranks, leftElement), rightRank = Lookup(Ranks, rightElement);
+        V leftVx = Vx(left), rightVx = Vx(right);
+        V leftFluid = HasBit(leftFlags, (int)(Flag.Gas | Flag.Liquid)), rightFluid = HasBit(rightFlags, (int)(Flag.Gas | Flag.Liquid));
+        V same = Same(leftElement, rightElement);
+        V sameFluid = same & leftFluid, samePowder = same & HasBit(leftFlags, (int)Flag.Powder);
 
-    /// <summary>Lane-wise equality. A plain call to Equals would find object.Equals instead.</summary>
+        V leftPushes = ~sameFluid & GreaterThan(leftVx, V.Zero);
+        V rightPushes = ~sameFluid & LessThan(rightVx, V.Zero);
+        V leftTries = leftPushes & LessThan(rightRank, leftRank);
+        V rightTries = rightPushes & LessThan(leftRank, rightRank);
+
+        // Move
+        V leftThin = HasBit(leftFlags, (int)Flag.Thin), rightThin = HasBit(rightFlags, (int)Flag.Thin);
+        V pushRoll = HasBit(noise, 1 << 4);
+        V leftMoves = leftTries & ~GreaterThan(roll, leftVx) & (rightThin | pushRoll | HasBit(leftFlags, (int)Flag.Heavy));
+        V rightMoves = rightTries & ~GreaterThan(roll, -rightVx) & (leftThin | pushRoll | HasBit(rightFlags, (int)Flag.Heavy));
+        V leftWades = leftMoves & ~rightThin;
+        V rightWades = rightMoves & ~leftThin;
+
+        // Get blocked: fluids bounce, powders stop and may loosen their own kind
+        V isBlocked = ~(leftTries | rightTries);
+        V leftBlocked = leftPushes & isBlocked, rightBlocked = rightPushes & isBlocked;
+        V loosensRight = leftBlocked & samePowder & GreaterThan(leftVx, N(2));
+        V loosensLeft = rightBlocked & samePowder & LessThan(rightVx, N(-2));
+
+        // A fluid against its own kind: exchange speeds if approaching, which is the same as sorting them
+        V newLeftVx = ConditionalSelect(leftBlocked, -leftVx & leftFluid, leftVx);
+        V newRightVx = ConditionalSelect(rightBlocked, -rightVx & rightFluid, rightVx);
+        newLeftVx = ConditionalSelect(leftWades, Approach(leftVx, V.Zero), newLeftVx);
+        newRightVx = ConditionalSelect(rightWades, Approach(rightVx, V.Zero), newRightVx);
+        newLeftVx = ConditionalSelect(sameFluid, Min(leftVx, rightVx), newLeftVx);
+        newRightVx = ConditionalSelect(sameFluid, Max(leftVx, rightVx), newRightVx);
+
+        V settledBit = N(PackedCell.SettledBit);
+        left = WithVx(AndNot(left, (rightWades | loosensLeft | sameFluid & ~IsZero(newLeftVx)) & settledBit), newLeftVx);
+        right = WithVx(AndNot(right, (leftWades | loosensRight | sameFluid & ~IsZero(newRightVx)) & settledBit), newRightVx);
+        return leftMoves | rightMoves;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static V Same(V a, V b) => Vector256.Equals(a, b);
+    private static void ExchangeHeat(ref V a, ref V b, V elementA, V elementB)
+    {
+        V difference = a - b;
+        V conductivity = Min(Lookup(Conductivities, elementA), Lookup(Conductivities, elementB));
+        V flow = WithSign(Avx2.MultiplyHigh(Abs(difference), conductivity << 8), difference);
+        a -= flow;
+        b += flow;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static V Vx(V cell) => cell << 5 >> 11;
@@ -262,49 +406,6 @@ internal static unsafe class Kernels
         | vx << PackedCell.VxShift & N(PackedCell.VxMask)
         | vy << PackedCell.VyShift;
 
-    /// <summary>Water or sand: element id 1 or 2.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static V IsMovable(V element) => GreaterThan(element, V.Zero) & LessThan(element, N(ElementId.Wall));
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static V IsActive(V cell, V movable) => movable & Same(cell & N(PackedCell.SettledBit), V.Zero);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static V HasBit(V value, int bit) => ~Same(value & N(1 << bit), V.Zero);
-
-    /// <summary>One step towards zero. Comparison masks are -1, which does the arithmetic for us.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static V Damp(V speed) => speed + GreaterThan(speed, V.Zero) - LessThan(speed, V.Zero);
-
-    /// <summary>Vector version of <see cref="Noise.At"/>.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static V NoiseAt(uint rowSeed, V x)
-    {
-        V h = x + N((int)rowSeed);
-        h ^= h >>> 8;
-        h *= N(Noise.Multiplier1);
-        h ^= h >>> 7;
-        h ^= N((int)(rowSeed >> 16));
-        h *= N(Noise.Multiplier2);
-        h ^= h >>> 9;
-        return h;
-    }
-
-    /// <summary>Splits 32 neighbouring cells into left and right partners, in the order of <see cref="PairColumns"/>.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static (V Left, V Right) SplitPairs(ushort* cells)
-    {
-        Vector256<int> a = Load((int*)cells), b = Load((int*)(cells + Lanes));
-        return (
-            Avx2.PackUnsignedSaturate(a & Create(0xFFFF), b & Create(0xFFFF)).AsInt16(),
-            Avx2.PackUnsignedSaturate(a >>> 16, b >>> 16).AsInt16());
-    }
-
-    /// <summary>The inverse of <see cref="SplitPairs"/>.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void JoinPairs(V left, V right, ushort* cells)
-    {
-        Avx2.UnpackLow(left, right).Store((short*)cells);
-        Avx2.UnpackHigh(left, right).Store((short*)cells + Lanes);
-    }
+    private static V IsActive(V cell, V movable) => movable & IsZero(cell & N(PackedCell.SettledBit));
 }

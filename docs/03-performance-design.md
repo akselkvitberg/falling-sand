@@ -8,18 +8,20 @@ There are two fast solvers. They are good at different things:
 - **CPU** (`FallingSand.Fast`): skips resting areas, so cost follows *activity*.
 - **GPU** (`FallingSand.Fast.Gpu`): brute force, so cost follows *world size*.
 
-## Data: a whole cell in 16 bits
+## Data: a cell in 16 bits, plus 16 bits of heat
 
 ```
-15    11 10     6 5   4  3   2       1     0
-[  Vy  ] [  Vx  ] [shade] -  settled [element]
+15    11 10     6    5      4     3       0
+[  Vy  ] [  Vx  ] [shade] settled [element]
 ```
 
-- 2 bytes per cell instead of 4: half the memory traffic, twice the SIMD lanes. Moving a grain is one 16-bit swap.
+- Heat is a separate array. Where nothing is warmer or colder than its surroundings, the kernels skip the heat calculations.
 - `Vy` is on top so that one arithmetic shift extracts it with its sign.
-- Element ids are in density order, so "can A displace B" is a single integer comparison.
-- The price is extensibility: four elements, and rules written per lane. That is what the readable solver is for.
-- The CPU grid has a border of wall cells, so the inner loops never test for edges. It lives in 64-byte
+- Rules depend on **properties**, not on element ids. `Traits` turns the shared material definitions into 16-entry tables: density rank,
+  speeds, conductivity, melting point and so on. One byte shuffle looks up a property for 16 cells at once.
+- Density ranks make "can A displace B" a single integer comparison.
+- The price is a limit of 15 elements. New ones that need only new numbers require no change here; new behaviour does.
+- The CPU grid has a border of boundary cells, so the inner loops never test for edges. It lives in 64-byte
   aligned native memory and is accessed through pointers, which avoids bounds checks and GC involvement.
 
 ## CPU
@@ -28,7 +30,7 @@ There are two fast solvers. They are good at different things:
 are split into left and right vectors with pack/unpack instructions. The noise hash was designed
 around 16-bit multiplies so it vectorises too. AVX-512 is not used because the development machine lacks it.
 
-**2. Early out.** Each kernel first tests whether anything in the vector can move, and skips if not.
+**2. Early out.** Each kernel first tests whether anything in the vector can move or has heat to exchange, and skips if not.
 
 **3. Trapezoid tiling.** The simple way to use threads is a barrier after each of the 6 passes. Instead, up to 4 ticks
 (24 passes) are run with only 2 barriers:
@@ -44,12 +46,15 @@ pass3 |AAAAAAAAAABBB|BBBAAAAAAAAAA|                  are completed, also in para
 A band (32 rows) stays in one core's L2 cache for all 24 passes.
 
 **4. Sleeping chunks.** The world is divided into 64x64 chunks. A chunk is *quiet* once it has gone 7 consecutive ticks with
-every grain settled and no slide available (7 ticks are certain to include all four diagonal block offsets).
+every grain settled, no slide available and every cell at the surrounding temperature (7 ticks are certain to include all four diagonal block offsets).
 Only non-quiet chunks and their eight neighbours are processed. This is exact, not an approximation: a disturbance
 moves at most 3 cells sideways or down per tick, so it cannot cross a neighbour chunk before that chunk is seen to be active.
 
 **5. Threads.** Dedicated workers take bands from a shared counter, which balances fast P-cores against slow E-cores. They
 spin briefly between phases, as phases last microseconds, then sleep. Small workloads stay on the calling thread.
+
+**6. Air.** Ten 16-bit fields, 16 air cells per instruction, in three short parallel phases: sources, pressure, speed. Batches of ticks end where
+the air moves. Sources are gathered from chunks that are awake only, and the whole step is skipped while the air is still.
 
 ## GPU
 
@@ -62,7 +67,11 @@ discarded. That is 1.5x redundant work in exchange for roughly a tenth of the me
 
 **3. One thread per 2x2 cells** (32x32 threads per group), which fits all three pair shapes.
 
-**4. Batching.** Many ticks are recorded into one command list. Cells are read back only when someone asks for them.
+**4. Air.** Four small shaders (sources, pressure, speed, wind) run before every fourth tick. The tile shader reads the wind once per dispatch.
+
+**5. Properties** are packed into five words per element and copied to group-shared memory along with the tile.
+
+**6. Batching.** Many ticks are recorded into one command list. Cells are read back only when someone asks for them.
 
 ## What was left out
 
@@ -73,4 +82,4 @@ discarded. That is 1.5x redundant work in exchange for roughly a tenth of the me
 ## How correctness is checked
 
 Each fast solver must produce a world identical to the readable solver's, for every cell field, over many scenarios, sizes,
-batch lengths and seeds. A wrong mask or a race shows up as a mismatch rather than as "looks a bit odd".
+batch lengths and seeds, and for the wind in every air cell. A wrong mask or a race shows up as a mismatch rather than as "looks a bit odd".

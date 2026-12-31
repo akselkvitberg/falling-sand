@@ -1,6 +1,6 @@
 # Falling sand
 
-A falling sand game in C# on .NET 11, with walls, sand and water, and three interchangeable solvers:
+A falling sand game in C# on .NET 11, with three interchangeable solvers:
 
 | Solver | Project | Focus |
 |---|---|---|
@@ -10,16 +10,29 @@ A falling sand game in C# on .NET 11, with walls, sand and water, and three inte
 
 All three follow the same rules and produce **identical worlds, cell for cell**. The tests enforce this.
 
+Sand, dust and stone pile up, water flows, freezes and boils, oil and wood burn, lava turns to stone in water. Every cell has a
+temperature, and heat drives a simulated wind that carries dust, steam and flames.
+
 ## Run
 
 ```powershell
 dotnet run --project src/FallingSand.Game -c Release
 ```
 
-Press Tab in the game to move the running world to the next solver. Other settings:
+| Key | |
+|---|---|
+| Left / right mouse, wheel | paint / erase, brush size |
+| 1-9, 0, F | sand, water, wall, stone, dust, wood, oil, lava, ice, steam, fire |
+| Q, W | heat or cool what is there |
+| V | show elements, heat or wind |
+| Tab | move the running world to the next solver |
+| N, R, C | next scenario, restart, clear |
+| Space, `.`, Up / Down | pause, single step, speed |
+
+Good starting points are the scenarios `volcano`, `forest` and `kettle`. Other settings:
 
 ```powershell
-dotnet run --project src/FallingSand.Game -c Release -- --solver gpu --scenario storm --size 1920x1024 --scale 1
+dotnet run --project src/FallingSand.Game -c Release -- --solver gpu --scenario volcano --size 1920x1024 --scale 1
 ```
 
 Tests, and benchmarks (a few minutes; close other programs first):
@@ -43,22 +56,22 @@ Needs Windows, the .NET 11 SDK, a processor with AVX2 and a DirectX 12 GPU.
 
 ## Adding an element
 
-In the readable solver an element is an object, and a reaction is a line of data:
+In the readable solver an element is a set of numbers, and a reaction is a line of data:
 
 ```csharp
-const byte oil = 10, lava = 11;
+const byte acid = 40, salt = 41;
 
 var elements = ElementSet.CreateDefault()
-    .Add(new Liquid(oil, "Oil", density: 800) { TerminalSpeed = 10, SlideSpeed = 3 })
-    .Add(new Liquid(lava, "Lava", density: 1500) { TerminalSpeed = 6, SlideSpeed = 1 })
-    .Add(new Reaction(lava, ElementId.Water,
-        FirstBecomes: ElementId.Wall, SecondBecomes: ElementId.Empty, PercentChance: 50));
+    .Add(new Material(acid, "Acid", Kind.Liquid) { Density = 1100, TerminalSpeed = 10, SlideSpeed = 5 })
+    .Add(new Material(salt, "Salt", Kind.Powder) { Density = 1500, TerminalSpeed = 15, SlideSpeed = 2 })
+    .Add(new Reaction(acid, ElementId.Wall,
+        FirstBecomes: ElementId.Empty, SecondBecomes: ElementId.Empty, PercentChance: 20));
 
 var world = new ReadableSimulation(640, 384, elements: elements);
 ```
 
-For new behaviour, subclass `Powder`, `Liquid` or `MovableElement`. To show new elements in the game, also
+Melting, boiling and burning are numbers too: see `Materials`. For new behaviour, subclass `Powder`, `Liquid`, `Gas` or `MovableElement`. To show new elements in the game, also
 add their colours to `Palette`, a key in `GameWindow`, and pass the set in `Solvers.Create`.
 
-The fast solvers know only the four built-in elements. Try a new one in the readable solver first,
-then port it; the parity tests will tell you when the port is right.
+The fast solvers know the elements listed in `Materials`, with ids below 15. An element that needs only new numbers can be added
+there and works in all solvers. New behaviour and reactions must be ported; the parity tests will tell you when the port is right.

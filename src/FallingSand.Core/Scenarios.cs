@@ -3,7 +3,7 @@ namespace FallingSand.Core;
 /// <summary>Starting worlds shared by the game, the tests and the benchmarks.</summary>
 public static class Scenarios
 {
-    public static readonly string[] Names = ["storm", "hourglass", "dam", "beach"];
+    public static readonly string[] Names = ["storm", "hourglass", "dam", "beach", "volcano", "forest", "kettle"];
 
     public static Cell[] Create(string name, int width, int height, int seed = 1)
     {
@@ -49,6 +49,41 @@ public static class Scenarios
                 painter.Fill(ElementId.Sand, width / 2 - width / 40, height / 4, width / 20, height / 8);
                 break;
 
+            // Lava breaks out of a mountain and runs into the sea.
+            case "volcano":
+                for (int y = height / 3; y < height; y++)
+                {
+                    int half = width / 14 + (y - height / 3) * width / height / 3;
+                    painter.Fill(ElementId.Wall, width / 3 - half, y, half * 2, 1);
+                }
+                painter.Fill(ElementId.Empty, width / 3 - width / 24, height / 3, width / 12, height / 2);
+                painter.Fill(ElementId.Lava, width / 3 - width / 24, height / 3, width / 12, height / 2);
+                painter.Fill(ElementId.Lava, width / 3 - width / 10, height / 24, width / 5, height / 4);
+                painter.Replace(ElementId.Empty, ElementId.Water, 0, height * 3 / 4, width, height / 4);
+                break;
+
+            // Wooden towers, one of them on fire, with a puddle of oil and dust in the air.
+            case "forest":
+                painter.Fill(ElementId.Sand, 0, height * 15 / 16, width, height / 16);
+                for (int i = 0; i < 6; i++)
+                {
+                    int x = width * (2 * i + 1) / 12;
+                    painter.Fill(ElementId.Wood, x, height / 2, Math.Max(3, width / 80), height * 7 / 16);
+                    painter.Fill(ElementId.Wood, x - width / 24, height / 2, width / 12, height / 16);
+                    painter.Fill(ElementId.Dust, x - width / 30, height * 7 / 16, width / 15, height / 16);
+                }
+                painter.Fill(ElementId.Oil, width / 4, height * 7 / 8, width / 3, height / 16);
+                painter.Fill(ElementId.Fire, width / 4 - width / 40, height * 13 / 16, width / 20, height / 8);
+                break;
+
+            // A basin of water over lava, under a cold lid of ice.
+            case "kettle":
+                painter.Fill(ElementId.Wall, width / 4, height * 5 / 8, width / 2, height * 3 / 8);
+                painter.Fill(ElementId.Water, width / 4 + 4, height * 5 / 8, width / 2 - 8, height / 8);
+                painter.Fill(ElementId.Lava, width / 4 + 8, height * 3 / 4 + 3, width / 2 - 16, height / 5);
+                painter.Fill(ElementId.Ice, width / 8, height / 8, width * 3 / 4, height / 16);
+                break;
+
             default:
                 throw new ArgumentException($"Unknown scenario '{name}'.", nameof(name));
         }
@@ -80,7 +115,7 @@ public static class Scenarios
             for (int y = Math.Max(0, top); y < Math.Min(height, top + h); y++)
                 for (int x = Math.Max(0, left); x < Math.Min(width, left + w); x++)
                     if (where(Cells[y * width + x]))
-                        Cells[y * width + x] = new Cell(element, _random.Next(4));
+                        Cells[y * width + x] = Materials.NewCell(element, _random.Next(2));
         }
     }
 }

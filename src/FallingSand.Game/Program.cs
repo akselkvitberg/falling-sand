@@ -23,7 +23,7 @@ if (options.SnapshotFolder is { } folder)
 {
     using ISimulation world = Solvers.Create(options.Solver, options.Width, options.Height);
     world.Load(Scenarios.Create(options.Scenario, options.Width, options.Height));
-    Snapshots.Write(world, options.Scenario, folder, [40, 160, 600, 2400]);
+    Snapshots.Write(world, options.View, options.Scenario, folder, [40, 160, 600, 2400]);
     return 0;
 }
 

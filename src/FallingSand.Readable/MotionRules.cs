@@ -2,17 +2,24 @@ using FallingSand.Core;
 
 namespace FallingSand.Readable;
 
-/// <summary>The rules: what happens to a cell on its own, and when cells meet.</summary>
-public sealed class Rules(ElementSet elements)
+/// <summary>The movement rules: what happens to a cell on its own, and when cells meet.</summary>
+public sealed class MotionRules(ElementSet elements)
 {
-    private const int MaxSinkSpeed = 6;
+    private const int WanderSpeed = 2;
 
-    /// <summary>Gravity and drag.</summary>
-    public void ApplyForces(ref Cell cell, Roll roll)
+    /// <summary>Gravity, buoyancy and the pull of the wind.</summary>
+    public void ApplyForces(ref Cell cell, Wind wind, Roll roll)
     {
         if (cell.Settled || elements[cell] is not MovableElement element) return;
-        if (roll.Gravity) cell.Vy = (sbyte)Math.Min(cell.Vy + 1, element.TerminalSpeed);
-        if (element.FeelsDrag(roll)) cell.Vx = Speed.Damp(cell.Vx);
+        Material material = element.Material;
+
+        if (roll.Gravity) cell.Vy = (sbyte)element.Accelerate(cell.Vy);
+        if (roll.Drag(material.DragRarity))
+        {
+            cell.Vx = Speed.Approach(cell.Vx, wind.X);
+            if (material.IsLight) cell.Vy = Speed.Approach(cell.Vy, wind.Y);
+        }
+        if (material.IsLight && roll.Wander) cell.Vx = Speed.Clamp(cell.Vx + roll.WanderSign * WanderSpeed);
     }
 
     /// <summary>Falling, sinking, rising and landing.</summary>
@@ -26,10 +33,16 @@ public sealed class Rules(ElementSet elements)
             return;
         }
 
-        int speedBelow = bottom.Vy;
+        int speedAbove = top.Vy, speedBelow = bottom.Vy;
         if (speedBelow < 0)
         {
-            if (!top.IsEmpty) bottom.Vy = 0;
+            bool topIsRising = speedAbove < -1;
+            if (topIsRising) bottom.Vy = (sbyte)Math.Max(speedAbove, speedBelow);
+            else if (!top.IsEmpty)
+            {
+                bottom.Vy = 0;
+                ((MovableElement)elements[bottom]).OnBumped(ref bottom, roll);
+            }
             else if (roll.Allows(-speedBelow)) Swap(ref top, ref bottom);
         }
 
@@ -48,18 +61,19 @@ public sealed class Rules(ElementSet elements)
         }
     }
 
-    private static void Fall(ref Cell top, ref Cell bottom, Roll roll)
+    private void Fall(ref Cell top, ref Cell bottom, Roll roll)
     {
         top.Settled = false;
         if (!roll.Allows(top.Vy)) return;
 
-        if (!bottom.IsEmpty)
+        if (!elements[bottom].Material.IsThin)
         {
-            if (!roll.PushThroughFluid) return;
+            Material material = elements[top].Material;
+            if (!material.IsHeavy && !roll.PushThroughLiquid) return;
             bottom.Settled = false;
             bottom.Vy = (sbyte)-(top.Vy >> 2);
-            top.Vy = (sbyte)Math.Min((int)top.Vy, MaxSinkSpeed);
-            top.Vx = Speed.Damp(top.Vx);
+            top.Vy = Math.Min(top.Vy, (sbyte)material.SinkSpeed);
+            top.Vx = Speed.Approach(top.Vx, 0);
         }
         Swap(ref top, ref bottom);
     }
@@ -74,21 +88,22 @@ public sealed class Rules(ElementSet elements)
 
     private void SlideOrSqueeze(ref Cell self, ref Cell below, ref Cell beside, ref Cell target, int direction, Roll roll)
     {
-        if (elements[self] is not MovableElement element || self.Vy < 0) return;
+        if (elements[self] is not (Powder or Liquid) || self.Vy < 0) return;
+        var element = (MovableElement)elements[self];
         if (element.CanDisplace(elements[below]) || !element.CanDisplace(elements[target])) return;
 
         if (element.CanDisplace(elements[beside]))
         {
-            if (!element.WantsToSlide(self, throughFluid: !target.IsEmpty, roll)) return;
+            if (!element.WantsToSlide(self, throughLiquid: !elements[target].Material.IsThin, roll)) return;
             self.Settled = false;
-            self.Vx = (sbyte)(direction * Math.Max(Math.Abs(self.Vx), element.SlideSpeed));
+            self.Vx = (sbyte)(direction * Math.Max(Math.Abs(self.Vx), element.Material.SlideSpeed));
             target.Settled = false;
             Swap(ref self, ref target);
         }
-        else if (element is Liquid liquid && below.Element == self.Element)
+        else if (element is Liquid && below.Element == self.Element)
         {
             below.Settled = false;
-            below.Vx = (sbyte)(direction * liquid.PressureSpeed);
+            below.Vx = (sbyte)(direction * element.Material.SlideSpeed);
         }
     }
 
@@ -97,7 +112,7 @@ public sealed class Rules(ElementSet elements)
     {
         if (elements.HasReactions && elements.TryReact(ref left, ref right, roll)) return;
 
-        if (left.Element == right.Element && elements[left] is Liquid)
+        if (left.Element == right.Element && elements[left] is Fluid)
         {
             if (left.Vx > right.Vx) ExchangeMomentum(ref left, ref right);
             return;
@@ -114,14 +129,14 @@ public sealed class Rules(ElementSet elements)
         }
     }
 
-    private static void MoveSideways(ref Cell self, ref Cell other, Roll roll)
+    private void MoveSideways(ref Cell self, ref Cell other, Roll roll)
     {
         if (!roll.Allows(Math.Abs(self.Vx))) return;
-        if (!other.IsEmpty)
+        if (!elements[other].Material.IsThin)
         {
-            if (!roll.PushThroughFluid) return;
+            if (!elements[self].Material.IsHeavy && !roll.PushThroughLiquid) return;
             other.Settled = false;
-            self.Vx = Speed.Damp(self.Vx);
+            self.Vx = Speed.Approach(self.Vx, 0);
         }
         Swap(ref self, ref other);
     }

@@ -4,26 +4,31 @@ namespace FallingSand.Readable;
 
 /// <summary>
 /// The reference solver: one thread, one cell array, and the rules applied pair by pair.
-/// This class only decides who meets whom. See <see cref="Rules"/> for what happens then.
+/// This class only decides who meets whom. See <see cref="MotionRules"/>, <see cref="HeatRules"/> and
+/// <see cref="Air"/> for what happens then.
 /// </summary>
 public sealed class ReadableSimulation : ISimulation
 {
     private readonly Cell[] _cells;
     private readonly uint _seed;
     private readonly ElementSet _elements;
-    private readonly Rules _rules;
+    private readonly MotionRules _motion;
+    private readonly HeatRules _heat;
+    private readonly Air _air;
     private Cell _outside;
 
     public ReadableSimulation(int width, int height, uint seed = 1, ElementSet? elements = null)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        if (width <= 0 || width % AirRules.CellSize != 0 || height <= 0 || height % AirRules.CellSize != 0)
+            throw new ArgumentException($"Width and height must be positive multiples of {AirRules.CellSize}.");
         Width = width;
         Height = height;
         _seed = seed;
         _cells = new Cell[width * height];
         _elements = elements ?? ElementSet.CreateDefault();
-        _rules = new Rules(_elements);
+        _motion = new MotionRules(_elements);
+        _heat = new HeatRules(_elements);
+        _air = new Air(width / AirRules.CellSize, height / AirRules.CellSize);
     }
 
     public string Name => "Readable";
@@ -36,7 +41,7 @@ public sealed class ReadableSimulation : ISimulation
         get => _cells[IndexOf(x, y)];
         set
         {
-            if (!_elements.IsDefined(value.Element))
+            if (!_elements.IsPlaceable(value.Element))
                 throw new ArgumentException($"Element {value.Element} is not part of this world.");
             _cells[IndexOf(x, y)] = value;
         }
@@ -46,6 +51,7 @@ public sealed class ReadableSimulation : ISimulation
     {
         for (int i = 0; i < ticks; i++, Tick++)
         {
+            if (Tick % AirRules.TicksPerStep == 0) MoveAir();
             ForcesPass();
             VerticalPass(PassId.Vertical0, firstY: 0);
             VerticalPass(PassId.Vertical1, firstY: -1);
@@ -55,13 +61,46 @@ public sealed class ReadableSimulation : ISimulation
         }
     }
 
+    private void MoveAir()
+    {
+        for (int y = 0; y < _air.Rows; y++)
+            for (int x = 0; x < _air.Columns; x++)
+                _air.SetSource(x, y, SourceAt(x * AirRules.CellSize, y * AirRules.CellSize));
+        _air.Step();
+    }
+
+    /// <summary>Sums up what the 4x4 cells from (left, top) do to the air.</summary>
+    private Air.Source SourceAt(int left, int top)
+    {
+        int filled = 0, heat = 0, momentumX = 0, momentumY = 0, flames = 0;
+        for (int y = top; y < top + AirRules.CellSize; y++)
+            for (int x = left; x < left + AirRules.CellSize; x++)
+            {
+                ref Cell cell = ref At(x, y);
+                heat += cell.Heat >> 4;
+                if (cell.Element == ElementId.Fire) flames++;
+                if (_elements[cell].Material.IsThin) continue;
+                filled++;
+                momentumX += cell.Vx;
+                momentumY += cell.Vy;
+            }
+        return new Air.Source(filled >= AirRules.BlockingCells, heat, momentumX, momentumY, flames);
+    }
+
+    /// <summary>Everything a cell does without a partner.</summary>
     private void ForcesPass()
     {
         for (int y = 0; y < Height; y++)
         {
             uint row = RowSeed(y, PassId.Forces);
             for (int x = 0; x < Width; x++)
-                _rules.ApplyForces(ref At(x, y), RollAt(row, x));
+            {
+                ref Cell cell = ref At(x, y);
+                Roll roll = RollAt(row, x);
+                _heat.Lose(ref cell, roll);
+                _motion.ApplyForces(ref cell, _air.WindAt(x / AirRules.CellSize, y / AirRules.CellSize), roll);
+                _heat.ChangePhase(ref cell, roll);
+            }
         }
     }
 
@@ -71,7 +110,13 @@ public sealed class ReadableSimulation : ISimulation
         {
             uint row = RowSeed(y, pass);
             for (int x = 0; x < Width; x++)
-                _rules.MeetVertically(ref At(x, y), ref At(x, y + 1), RollAt(row, x));
+            {
+                ref Cell top = ref At(x, y), bottom = ref At(x, y + 1);
+                Roll roll = RollAt(row, x);
+                _heat.Exchange(ref top, ref bottom);
+                HeatRules.Convect(ref top, ref bottom, roll);
+                _motion.MeetVertically(ref top, ref bottom, roll);
+            }
         }
     }
 
@@ -82,7 +127,7 @@ public sealed class ReadableSimulation : ISimulation
         {
             uint row = RowSeed(y, PassId.Diagonal);
             for (int x = -offset.X; x < Width; x += 2)
-                _rules.MeetInBlock(
+                _motion.MeetInBlock(
                     ref At(x, y), ref At(x + 1, y),
                     ref At(x, y + 1), ref At(x + 1, y + 1), RollAt(row, x));
         }
@@ -94,7 +139,11 @@ public sealed class ReadableSimulation : ISimulation
         {
             uint row = RowSeed(y, pass);
             for (int x = firstX; x < Width; x += 2)
-                _rules.MeetHorizontally(ref At(x, y), ref At(x + 1, y), RollAt(row, x));
+            {
+                ref Cell left = ref At(x, y), right = ref At(x + 1, y);
+                _heat.Exchange(ref left, ref right);
+                _motion.MeetHorizontally(ref left, ref right, RollAt(row, x));
+            }
         }
     }
 
@@ -102,9 +151,18 @@ public sealed class ReadableSimulation : ISimulation
     {
         ArgumentOutOfRangeException.ThrowIfNotEqual(cells.Length, _cells.Length);
         cells.CopyTo(_cells);
+        _air.Clear();
     }
 
     public void Save(Span<Cell> cells) => _cells.CopyTo(cells);
+
+    public void SaveWind(Span<Wind> wind)
+    {
+        ArgumentOutOfRangeException.ThrowIfNotEqual(wind.Length, _air.Columns * _air.Rows);
+        for (int y = 0; y < _air.Rows; y++)
+            for (int x = 0; x < _air.Columns; x++)
+                wind[y * _air.Columns + x] = _air.WindAt(x, y);
+    }
 
     public void Render(Span<uint> pixels, ReadOnlySpan<uint> palette)
     {
@@ -118,13 +176,13 @@ public sealed class ReadableSimulation : ISimulation
 
     private static Roll RollAt(uint rowSeed, int x) => new(Noise.At(rowSeed, x));
 
-    /// <summary>The cell at a position. Everything outside the world is wall.</summary>
+    /// <summary>The cell at a position. Outside the world there is only boundary.</summary>
     private ref Cell At(int x, int y)
     {
         if ((uint)x < (uint)Width && (uint)y < (uint)Height)
             return ref _cells[y * Width + x];
 
-        _outside = new Cell(ElementId.Wall);
+        _outside = new Cell(ElementId.Boundary);
         return ref _outside;
     }
 

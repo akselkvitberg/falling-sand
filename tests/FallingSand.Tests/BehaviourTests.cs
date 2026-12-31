@@ -11,11 +11,13 @@ public abstract class WorldTests
 
     protected static ReadableSimulation Create(uint seed = 1, ElementSet? elements = null) => new(Size, Size, seed, elements);
 
+    protected static int Count(ISimulation world, byte element) => Find(world, element).Count;
+
     protected static void Fill(ISimulation world, byte element, int left, int top, int width, int height)
     {
         for (int y = top; y < top + height; y++)
             for (int x = left; x < left + width; x++)
-                world[x, y] = new Cell(element);
+                world[x, y] = Materials.NewCell(element);
     }
 
     protected static List<(int X, int Y)> Find(ISimulation world, byte element)
@@ -37,7 +39,7 @@ public class MatterTests : WorldTests
 {
     [Theory]
     [InlineData("storm"), InlineData("hourglass"), InlineData("dam"), InlineData("beach")]
-    public void Matter_is_conserved(string scenario)
+    public void Matter_is_conserved_at_ambient_temperature(string scenario)
     {
         using var world = Create();
         world.Load(Scenarios.Create(scenario, Size, Size));
@@ -186,23 +188,21 @@ public class ExtensionTests : WorldTests
     [Fact]
     public void New_elements_and_reactions_need_no_solver_changes()
     {
-        const byte oil = 10, lava = 11;
+        const byte acid = 40, salt = 41;
         var elements = ElementSet.CreateDefault()
-            .Add(new Liquid(oil, "Oil", density: 800) { TerminalSpeed = 10, SlideSpeed = 3 })
-            .Add(new Liquid(lava, "Lava", density: 1500) { TerminalSpeed = 6, SlideSpeed = 1 })
-            .Add(new Reaction(lava, ElementId.Water, FirstBecomes: ElementId.Wall, SecondBecomes: ElementId.Empty, PercentChance: 50));
+            .Add(new Material(acid, "Acid", Kind.Liquid) { Density = 1100, TerminalSpeed = 10, SlideSpeed = 5 })
+            .Add(new Material(salt, "Salt", Kind.Powder) { Density = 1500, TerminalSpeed = 15, SlideSpeed = 2 })
+            .Add(new Reaction(acid, ElementId.Wall, FirstBecomes: ElementId.Empty, SecondBecomes: ElementId.Empty, PercentChance: 20));
 
-        using var floating = Create(elements: elements);
-        Fill(floating, ElementId.Water, 0, 60, Size, 20);
-        Fill(floating, oil, 0, 80, Size, 20);
-        floating.Step(3000);
-        Assert.True(Find(floating, oil).Average(p => p.Y) < Find(floating, ElementId.Water).Average(p => p.Y) - 10);
-
-        using var reacting = Create(elements: elements);
-        Fill(reacting, ElementId.Water, 0, 100, Size, 28);
-        Fill(reacting, lava, 40, 60, 20, 10);
-        reacting.Step(1000);
-        Assert.NotEmpty(Find(reacting, ElementId.Wall));
-        Assert.True(Find(reacting, lava).Count < 200);
+        using var world = Create(elements: elements);
+        Fill(world, ElementId.Wall, 0, 100, Size, 4);
+        for (int x = 40; x < 80; x++)
+        {
+            for (int y = 60; y < 80; y++) world[x, y] = new Cell(acid);
+            world[x, 50] = new Cell(salt);
+        }
+        world.Step(1500);
+        Assert.InRange(Count(world, ElementId.Wall), 1, Size * 4 - 40);
+        Assert.Equal(40, Count(world, salt));
     }
 }

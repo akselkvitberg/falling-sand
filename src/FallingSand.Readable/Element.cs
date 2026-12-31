@@ -3,57 +3,60 @@ using FallingSand.Core;
 namespace FallingSand.Readable;
 
 /// <summary>
-/// What a cell can be made of. An element describes behaviour only; everything that differs from
-/// grain to grain lives in <see cref="Cell"/>.
+/// What a cell can be made of. The numbers are in <see cref="Core.Material"/>; subclasses add the
+/// behaviour. Everything that differs from grain to grain lives in <see cref="Cell"/>.
 /// </summary>
-public abstract class Element(byte id, string name, int density)
+public abstract class Element(Material material)
 {
-    public byte Id { get; } = id;
-    public string Name { get; } = name;
-
-    /// <summary>Heavier movable elements displace lighter ones.</summary>
-    public int Density { get; } = density;
-
+    public Material Material { get; } = material;
+    public byte Id => Material.Id;
+    public string Name => Material.Name;
     public bool IsEmpty => Id == ElementId.Empty;
 
     /// <summary>True if <paramref name="other"/> gives way when a cell of this element pushes into it.</summary>
     public bool CanDisplace(Element other) =>
-        this is MovableElement && (other.IsEmpty || other is MovableElement && other.Density < Density);
+        this is MovableElement
+        && (other.IsEmpty || other is MovableElement && other.Material.Density < Material.Density);
+
+    /// <summary>Creates the behaviour that suits a material's kind.</summary>
+    public static Element Create(Material material) => material.Kind switch
+    {
+        Kind.Powder => new Powder(material),
+        Kind.Liquid => new Liquid(material),
+        Kind.Gas => new Gas(material),
+        _ => new StaticElement(material),
+    };
 }
 
 /// <summary>An element that never moves: walls, and empty space.</summary>
-public sealed class StaticElement(byte id, string name, int density) : Element(id, name, density);
+public sealed class StaticElement(Material material) : Element(material);
 
-/// <summary>An element that falls. The passes decide where cells meet; this decides how they respond.</summary>
-public abstract class MovableElement(byte id, string name, int density) : Element(id, name, density)
+/// <summary>An element that moves. The passes decide where cells meet; this decides how they respond.</summary>
+public abstract class MovableElement(Material material) : Element(material)
 {
     /// <summary>Slowest downward speed that counts as an impact instead of resting contact.</summary>
     protected const int ImpactThreshold = 3;
 
-    public required int TerminalSpeed { get; init; }
-
-    /// <summary>Sideways speed gained by sliding off an edge.</summary>
-    public required int SlideSpeed { get; init; }
-
-    /// <summary>Whether air resistance takes one step off the sideways speed this tick.</summary>
-    public abstract bool FeelsDrag(Roll roll);
+    /// <summary>One step of gravity, or of buoyancy for gases.</summary>
+    public virtual int Accelerate(int vy) => vy < Material.TerminalSpeed ? vy + 1 : vy;
 
     /// <summary>Landed on something at rest. Vertical speed has already been cleared.</summary>
     public abstract void OnLanded(ref Cell self, ref Cell below, int impact, Roll roll);
 
+    /// <summary>Was moving up and hit something. Vertical speed has already been cleared.</summary>
+    public virtual void OnBumped(ref Cell self, Roll roll) { }
+
     /// <summary>Decides whether to slide down a slope that is open for sliding.</summary>
-    public abstract bool WantsToSlide(in Cell self, bool throughFluid, Roll roll);
+    public virtual bool WantsToSlide(in Cell self, bool throughLiquid, Roll roll) => false;
 
     /// <summary>Moved sideways into something that did not give way.</summary>
     public abstract void OnBlockedSideways(ref Cell self, ref Cell obstacle);
 }
 
 /// <summary>Grains with friction: they pile up, hold a slope and avalanche.</summary>
-public class Powder(byte id, string name, int density) : MovableElement(id, name, density)
+public class Powder(Material material) : MovableElement(material)
 {
     private const int HardImpact = 6;
-
-    public override bool FeelsDrag(Roll roll) => roll.PowderDrag;
 
     public override void OnLanded(ref Cell self, ref Cell below, int impact, Roll roll)
     {
@@ -65,12 +68,13 @@ public class Powder(byte id, string name, int density) : MovableElement(id, name
             return;
         }
 
-        if (roll.Friction) self.Vx = Speed.Damp(self.Vx);
+        if (roll.Friction) self.Vx = Speed.Approach(self.Vx, 0);
         if (self.Vx == 0 && roll.Settle) self.Settled = true;
     }
 
-    public override bool WantsToSlide(in Cell self, bool throughFluid, Roll roll) =>
-        (self.Settled ? roll.StaticSlide : roll.KineticSlide) && (!throughFluid || roll.SlideThroughFluid);
+    public override bool WantsToSlide(in Cell self, bool throughLiquid, Roll roll) =>
+        (self.Settled ? roll.StaticSlide : roll.KineticSlide)
+        && (!throughLiquid || Material.IsHeavy || roll.SlideThroughLiquid);
 
     public override void OnBlockedSideways(ref Cell self, ref Cell obstacle)
     {
@@ -80,13 +84,16 @@ public class Powder(byte id, string name, int density) : MovableElement(id, name
     }
 }
 
-/// <summary>Flows sideways, splashes, bounces and transmits pressure.</summary>
-public class Liquid(byte id, string name, int density) : MovableElement(id, name, density)
+/// <summary>Liquids and gases: they bounce off obstacles and pass speed on to their own kind.</summary>
+public abstract class Fluid(Material material) : MovableElement(material)
+{
+    public override void OnBlockedSideways(ref Cell self, ref Cell obstacle) => self.Vx = (sbyte)-self.Vx;
+}
+
+/// <summary>Flows sideways, splashes and transmits pressure.</summary>
+public class Liquid(Material material) : Fluid(material)
 {
     private const int SplashImpact = 8;
-
-    /// <summary>Speed at which liquid is squeezed out of an opening by liquid above it.</summary>
-    public int PressureSpeed { get; init; } = 8;
 
     public override void OnLanded(ref Cell self, ref Cell below, int impact, Roll roll)
     {
@@ -100,9 +107,20 @@ public class Liquid(byte id, string name, int density) : MovableElement(id, name
         if (self.Vx == 0 && roll.Settle) self.Settled = true;
     }
 
-    public override bool FeelsDrag(Roll roll) => roll.LiquidDrag;
+    public override bool WantsToSlide(in Cell self, bool throughLiquid, Roll roll) => true;
+}
 
-    public override bool WantsToSlide(in Cell self, bool throughFluid, Roll roll) => true;
+/// <summary>Rises, spreads out under ceilings and never comes to rest.</summary>
+public class Gas(Material material) : Fluid(material)
+{
+    private const int CeilingSpreadSpeed = 3;
 
-    public override void OnBlockedSideways(ref Cell self, ref Cell obstacle) => self.Vx = (sbyte)-self.Vx;
+    public override int Accelerate(int vy) => vy > -Material.TerminalSpeed ? vy - 1 : vy;
+
+    public override void OnLanded(ref Cell self, ref Cell below, int impact, Roll roll) { }
+
+    public override void OnBumped(ref Cell self, Roll roll)
+    {
+        if (self.Vx == 0) self.Vx = (sbyte)(roll.Sign * CeilingSpreadSpeed);
+    }
 }

@@ -20,8 +20,10 @@ public sealed unsafe class CpuSimulation : ISimulation
     private readonly uint _seed;
     private readonly int _stride;
     private readonly int _bandCount;
-    private readonly ushort* _allocation;
-    private readonly ushort* _cells;
+    private readonly short* _allocation;
+    private readonly short* _cells;
+    private readonly short* _heat;
+    private readonly AirField _air;
     private readonly ChunkMap _chunks;
     private readonly WorkerPool _pool;
     private readonly WorkerPool _callerOnly = new(1);
@@ -46,13 +48,17 @@ public sealed unsafe class CpuSimulation : ISimulation
         _runBand = RunBand;
         _runSeam = RunSeam;
 
-        // A border of 32 wall cells at each side keeps rows aligned; one wall row above and below.
+        // A border of 32 boundary cells at each side keeps rows aligned; one boundary row above and below.
+        // Cells come first, then the heat of each cell in the same arrangement.
         _stride = width + 64;
         nuint count = (nuint)_stride * (nuint)(height + 2);
-        _allocation = (ushort*)NativeMemory.AlignedAlloc(count * sizeof(ushort), 64);
-        new Span<ushort>(_allocation, checked((int)count)).Fill(PackedCell.Wall);
+        _allocation = (short*)NativeMemory.AlignedAlloc(2 * count * sizeof(short), 64);
+        NativeMemory.Clear(_allocation, 2 * count * sizeof(short));
+        new Span<short>(_allocation, checked((int)count)).Fill((short)PackedCell.Boundary);
         _cells = _allocation + _stride + 32;
-        for (int y = 0; y < height; y++) new Span<ushort>(Row(y), width).Clear();
+        _heat = _cells + count;
+        for (int y = 0; y < height; y++) new Span<short>(RowAt(y).Cells, width).Clear();
+        _air = new AirField(width / AirRules.CellSize, height / AirRules.CellSize, _chunks, RowAt);
     }
 
     public string Name => "CPU";
@@ -66,10 +72,16 @@ public sealed unsafe class CpuSimulation : ISimulation
 
     public Cell this[int x, int y]
     {
-        get => PackedCell.Unpack(*CellAt(x, y));
+        get
+        {
+            CheckPosition(x, y);
+            return PackedCell.Unpack((ushort)RowAt(y).Cells[x], RowAt(y).Heat[x]);
+        }
         set
         {
-            *CellAt(x, y) = PackedCell.Pack(value);
+            CheckPosition(x, y);
+            RowAt(y).Cells[x] = (short)PackedCell.Pack(value);
+            RowAt(y).Heat[x] = value.Heat;
             _chunks.Wake(x / Kernels.ChunkSize, y / Kernels.ChunkSize);
         }
     }
@@ -79,8 +91,10 @@ public sealed unsafe class CpuSimulation : ISimulation
         ObjectDisposedException.ThrowIf(_disposed, this);
         while (ticks > 0)
         {
-            _batchTicks = Math.Min(ticks, MaxTicksPerBatch);
+            // A batch never runs past the next move of the air.
+            _batchTicks = Math.Min(ticks, MaxTicksPerBatch - (int)(Tick % AirRules.TicksPerStep));
             _chunks.BeginBatch();
+            if (Tick % AirRules.TicksPerStep == 0) _air.Step(_pool);
             if (_chunks.ProcessedChunks > 0)
             {
                 WorkerPool pool = _chunks.ProcessedChunks < MinChunksForThreads ? _callerOnly : _pool;
@@ -155,20 +169,21 @@ public sealed unsafe class CpuSimulation : ISimulation
             ReadOnlySpan<ChunkMap.Run> runs = _chunks.RunsInRow(chunkRow);
             if (runs.IsEmpty) continue;
 
-            ushort* row = Row(y);
+            Row row = RowAt(y), below = RowAt(y + 1);
             uint seed = Noise.RowSeed(_seed, y, tick, id);
+            short* windX = _air.HasWind ? _air.WindXOfRow(y) : null, windY = _air.HasWind ? _air.WindYOfRow(y) : null;
             foreach (var (first, end) in runs)
             {
                 switch (id)
                 {
                     case PassId.Forces:
-                        Kernels.Forces(row, first, end, seed, _chunks.ActivityOfRow(chunkRow));
+                        Kernels.Forces(row, first, end, seed, windX, windY, _chunks.ActivityOfRow(chunkRow));
                         break;
                     case PassId.Vertical0 or PassId.Vertical1:
-                        Kernels.Vertical(row, row + _stride, first, end, seed);
+                        Kernels.Vertical(row, below, first, end, seed);
                         break;
                     case PassId.Diagonal:
-                        Kernels.Diagonal(row, row + _stride, first, end, offset.X, seed, _chunks.ActivityOfRow(chunkRow));
+                        Kernels.Diagonal(row, below, first, end, offset.X, seed, _chunks.ActivityOfRow(chunkRow));
                         break;
                     case PassId.Horizontal0:
                         Kernels.Horizontal(row, first, end, 0, seed);
@@ -186,10 +201,15 @@ public sealed unsafe class CpuSimulation : ISimulation
         ArgumentOutOfRangeException.ThrowIfNotEqual(cells.Length, Width * Height);
         for (int y = 0; y < Height; y++)
         {
-            ushort* row = Row(y);
+            Row row = RowAt(y);
             ReadOnlySpan<Cell> source = cells.Slice(y * Width, Width);
-            for (int x = 0; x < source.Length; x++) row[x] = PackedCell.Pack(source[x]);
+            for (int x = 0; x < source.Length; x++)
+            {
+                row.Cells[x] = (short)PackedCell.Pack(source[x]);
+                row.Heat[x] = source[x].Heat;
+            }
         }
+        _air.Clear();
         _chunks.WakeAll();
     }
 
@@ -198,16 +218,25 @@ public sealed unsafe class CpuSimulation : ISimulation
         ArgumentOutOfRangeException.ThrowIfNotEqual(cells.Length, Width * Height);
         for (int y = 0; y < Height; y++)
         {
-            ushort* row = Row(y);
+            Row row = RowAt(y);
             Span<Cell> target = cells.Slice(y * Width, Width);
-            for (int x = 0; x < target.Length; x++) target[x] = PackedCell.Unpack(row[x]);
+            for (int x = 0; x < target.Length; x++) target[x] = PackedCell.Unpack((ushort)row.Cells[x], row.Heat[x]);
         }
+    }
+
+    public void SaveWind(Span<Wind> wind)
+    {
+        int columns = Width / AirRules.CellSize, rows = Height / AirRules.CellSize;
+        ArgumentOutOfRangeException.ThrowIfNotEqual(wind.Length, columns * rows);
+        for (int y = 0; y < rows; y++)
+            for (int x = 0; x < columns; x++)
+                wind[y * columns + x] = _air.WindAt(x, y);
     }
 
     public void Render(Span<uint> pixels, ReadOnlySpan<uint> palette)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(pixels.Length, Width * Height);
-        ArgumentOutOfRangeException.ThrowIfLessThan(palette.Length, 16);
+        ArgumentOutOfRangeException.ThrowIfLessThan(palette.Length, PackedCell.PaletteSize);
         fixed (uint* target = pixels, colors = palette)
         {
             // Lambdas cannot capture fixed locals, but plain pointer copies are fine while we stay in scope.
@@ -215,7 +244,7 @@ public sealed unsafe class CpuSimulation : ISimulation
             _pool.Run(_bandCount, band =>
             {
                 for (int y = band * BandHeight; y < (band + 1) * BandHeight; y++)
-                    PackedCell.Render(Row(y), t + (long)y * Width, Width, c);
+                    PackedCell.Render((ushort*)RowAt(y).Cells, t + (long)y * Width, Width, c);
             });
         }
     }
@@ -226,16 +255,16 @@ public sealed unsafe class CpuSimulation : ISimulation
         _disposed = true;
         _pool.Dispose();
         _callerOnly.Dispose();
+        _air.Dispose();
         NativeMemory.AlignedFree(_allocation);
     }
 
-    private ushort* Row(int y) => _cells + (nint)y * _stride;
+    private Row RowAt(int y) => new(_cells + (nint)y * _stride, _heat + (nint)y * _stride);
 
-    private ushort* CellAt(int x, int y)
+    private void CheckPosition(int x, int y)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)x, (uint)Width, nameof(x));
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)y, (uint)Height, nameof(y));
-        return Row(y) + x;
     }
 }
