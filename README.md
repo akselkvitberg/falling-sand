@@ -24,6 +24,10 @@ dotnet run --project src/FallingSand.Game -c Release
 Pick elements, scenario, view, speed and solver in the panel on the right. Point at a button for an explanation. Paint with the left
 mouse button, erase with the right one, and change the brush size with the wheel. Most buttons show their keyboard shortcut.
 
+Draw freehand, or drag out lines, frames and blocks; Shift makes them straight or square. What is under the mouse, and how warm it is, is shown in
+the top left corner. Ctrl+Z takes the whole world back to just before your last change, and Ctrl+Y returns. Ctrl+S saves the world to a file and Ctrl+O
+opens one, as does dropping it on the window or starting the game with `--world <file>`. The wind is not saved: the air starts out still.
+
 Changing the solver moves the running world over to it. Good starting points are the scenarios `volcano`, `foundry`, `demolition` and `circuit` (press X and click the red switch). Other settings:
 
 ```powershell

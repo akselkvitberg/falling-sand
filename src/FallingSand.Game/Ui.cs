@@ -15,12 +15,15 @@ public sealed class Ui : IDisposable
     private static readonly Color SelectedFace = new(48, 98, 160, 255);
     private static readonly Color TextColor = new(226, 230, 236, 255), DimColor = new(140, 148, 160, 255);
 
+    /// <summary>Latin letters and signs, among them the degree sign.</summary>
+    private static readonly int[] Characters = [.. Enumerable.Range(32, 95), .. Enumerable.Range(160, 96)];
+
     private readonly bool _ownsFont = File.Exists(FontFile);
     private readonly Font _font;
 
     public Ui()
     {
-        _font = _ownsFont ? Raylib.LoadFontEx(FontFile, FontSize, null!, 0) : Raylib.GetFontDefault();
+        _font = _ownsFont ? Raylib.LoadFontEx(FontFile, FontSize, Characters, Characters.Length) : Raylib.GetFontDefault();
     }
 
     /// <summary>While set, widgets ignore the mouse. Used for everything behind an open list.</summary>

@@ -13,6 +13,9 @@ public sealed record Options
     public int TicksPerFrame { get; init; } = 4;
     public View View { get; init; }
 
+    /// <summary>A saved world to open instead of a scenario.</summary>
+    public string? WorldPath { get; init; }
+
     /// <summary>If set, writes PNG files to this folder instead of opening a window.</summary>
     public string? SnapshotFolder { get; init; }
 
@@ -21,6 +24,7 @@ public sealed record Options
 
           --solver readable|cpu|gpu     (default cpu)
           --scenario {string.Join("|", ScenarioHints.Names)}
+          --world <file>                a saved world, instead of a scenario
           --size 640x384                both multiples of 64
           --scale 2                     screen pixels per cell
           --ticks 4                     simulation ticks per frame
@@ -43,6 +47,7 @@ public sealed record Options
                 "--scale" => options with { Scale = Number(value) },
                 "--ticks" => options with { TicksPerFrame = Number(value) },
                 "--view" when Enum.TryParse(value, ignoreCase: true, out View view) => options with { View = view },
+                "--world" => options with { WorldPath = Path.GetFullPath(value) },
                 "--snapshots" => options with { SnapshotFolder = value },
                 _ => throw new ArgumentException($"Unknown option: {args[i]} {value}"),
             };

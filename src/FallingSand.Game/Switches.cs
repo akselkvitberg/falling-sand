@@ -5,8 +5,11 @@ namespace FallingSand.Game;
 /// <summary>Opens and closes the switches in a world.</summary>
 public static class Switches
 {
-    /// <summary>Flips the whole switch, that is all switch cells connected to the one nearest to (x, y), if there is one within reach.</summary>
-    public static void Flip(ISimulation world, int x, int y, int reach)
+    /// <summary>
+    /// Flips the whole switch, that is all switch cells connected to the one nearest to (x, y).
+    /// Returns false if there is none within reach.
+    /// </summary>
+    public static bool Flip(ISimulation world, int x, int y, int reach)
     {
         var nearest = (X: -1, Y: -1);
         int best = int.MaxValue;
@@ -18,7 +21,7 @@ public static class Switches
                 best = distance;
                 nearest = (cx, cy);
             }
-        if (best == int.MaxValue) return;
+        if (best == int.MaxValue) return false;
 
         int from = world[nearest.X, nearest.Y].Shade;
         var open = new Stack<(int X, int Y)>([nearest]);
@@ -33,5 +36,6 @@ public static class Switches
             open.Push((at.X, at.Y + 1));
             open.Push((at.X, at.Y - 1));
         }
+        return true;
     }
 }

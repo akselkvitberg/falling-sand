@@ -14,19 +14,38 @@ public sealed class GameWindow : IDisposable
     /// <summary>If a solver cannot keep up, the world slows down instead of the user interface.</summary>
     private const double SimulationBudgetMs = 13;
 
-    private const int PanelWidth = 308, PanelHeight = 828, Margin = 10, RowHeight = 23, Gap = 2, HeadingHeight = 19;
+    private const int PanelWidth = 308, PanelHeight = 897, Margin = 10, RowHeight = 23, Gap = 2, HeadingHeight = 19;
 
     private static readonly string[] ViewNames = Enum.GetNames<View>();
     private static readonly string[] SolverTitles = ["Readable", "CPU", "GPU"];
 
+    private static readonly string[] ShapeNames = Enum.GetNames<Shape>();
+    private static readonly TimeSpan MessageTime = TimeSpan.FromSeconds(5);
+
+    /// <summary>A shape that is being dragged out. It is drawn when the button is released.</summary>
+    private sealed record Drag((int X, int Y) From, Tool Tool, MouseButton Button);
+
     private readonly Options _options;
-    private readonly uint[] _pixels;
     private readonly Random _random = new();
-    private readonly Views _views;
+    private readonly History _history = new();
     private readonly Ui _ui;
-    private readonly Texture2D _texture;
-    private readonly int _worldWidth, _worldHeight;
     private ISimulation _world;
+
+    // These follow the size of the world. The last three are in screen pixels.
+    private uint[] _pixels = [];
+    private Views _views = null!;
+    private Texture2D _texture;
+    private int _scale, _worldWidth, _worldHeight;
+
+    /// <summary>The file that the world came from, or null if it came from a scenario.</summary>
+    private string? _file;
+    private Task<string?>? _dialog;
+    private SavedWorld? _worldToSave;
+    private string _message = "";
+    private long _messageStart;
+    private Shape _shape;
+    private Drag? _drag;
+    private bool _quit;
     private int _solver;
     private string _scenario;
     private Tool _tool = Toolbox.All[0];
@@ -39,39 +58,58 @@ public sealed class GameWindow : IDisposable
     private bool _isPainting;
     private double _msPerTick;
     private int _ticksLastFrame;
-    private Vector2 _lastMouse;
+    private (int X, int Y) _lastCell;
 
     public GameWindow(Options options)
     {
         _options = options;
         _ticksPerFrame = options.TicksPerFrame;
         _view = options.View;
-        _views = new Views(options.Width, options.Height);
-        _pixels = new uint[options.Width * options.Height];
         _solver = Array.IndexOf(Solvers.Names, options.Solver);
         _scenario = options.Scenario;
-        _worldWidth = options.Width * options.Scale;
-        _worldHeight = options.Height * options.Scale;
 
         Raylib.SetTraceLogLevel(TraceLogLevel.Warning);
-        Raylib.InitWindow(_worldWidth + PanelWidth, Math.Max(_worldHeight, PanelHeight), "Falling sand");
+        Raylib.InitWindow(options.Width * options.Scale + PanelWidth, Math.Max(options.Height * options.Scale, PanelHeight), "Falling sand");
+        Raylib.SetExitKey(KeyboardKey.Null); // Escape is handled here, because it also cancels a shape.
         Raylib.SetTargetFPS(FramesPerSecond);
         _ui = new Ui();
 
-        Image image = Raylib.GenImageColor(options.Width, options.Height, Color.Black);
+        _world = Solvers.Create(options.Solver, options.Width, options.Height);
+        PrepareDrawing();
+        _world.Load(Scenarios.Create(options.Scenario, options.Width, options.Height));
+        if (options.WorldPath is { } path) OpenWorld(path, isUndoable: false);
+    }
+
+    /// <summary>Creates everything that depends on the size of the world.</summary>
+    private void PrepareDrawing()
+    {
+        _pixels = new uint[_world.Width * _world.Height];
+        _views = new Views(_world.Width, _world.Height);
+        if (_texture.Id != 0) Raylib.UnloadTexture(_texture);
+        Image image = Raylib.GenImageColor(_world.Width, _world.Height, Color.Black);
         _texture = Raylib.LoadTextureFromImage(image);
         Raylib.UnloadImage(image);
 
-        _world = Solvers.Create(options.Solver, options.Width, options.Height);
-        _world.Load(Scenarios.Create(options.Scenario, options.Width, options.Height));
+        // Use the chosen scale if the screen has room for it.
+        int monitor = Raylib.GetCurrentMonitor();
+        int fits = Math.Min((Raylib.GetMonitorWidth(monitor) - PanelWidth) / _world.Width, Raylib.GetMonitorHeight(monitor) / _world.Height);
+        _scale = Math.Clamp(fits, 1, _options.Scale);
+        if (_world.Width == _options.Width && _world.Height == _options.Height) _scale = _options.Scale;
+        _worldWidth = _world.Width * _scale;
+        _worldHeight = _world.Height * _scale;
     }
 
     public void Run()
     {
-        while (!Raylib.WindowShouldClose())
+        while (!Raylib.WindowShouldClose() && !_quit)
         {
-            HandleKeys();
-            HandleMouse();
+            FinishDialog();
+            if (Raylib.IsFileDropped() && Raylib.GetDroppedFiles() is [var dropped, ..]) OpenWorld(dropped);
+            if (_dialog is null)
+            {
+                HandleKeys();
+                HandleMouse();
+            }
             if (!_paused) Simulate();
             Draw();
         }
@@ -79,17 +117,32 @@ public sealed class GameWindow : IDisposable
 
     private void HandleKeys()
     {
+        if (Raylib.IsKeyPressed(KeyboardKey.Escape))
+        {
+            if (_drag is null) _quit = true;
+            _drag = null;
+        }
+        if (Raylib.IsKeyDown(KeyboardKey.LeftControl) || Raylib.IsKeyDown(KeyboardKey.RightControl))
+        {
+            if (Raylib.IsKeyPressed(KeyboardKey.Z)) Undo();
+            if (Raylib.IsKeyPressed(KeyboardKey.Y)) Redo();
+            if (Raylib.IsKeyPressed(KeyboardKey.S)) AskWhereToSave();
+            if (Raylib.IsKeyPressed(KeyboardKey.O)) AskWhatToOpen();
+            return;
+        }
+
         foreach (Tool tool in Toolbox.All)
             if (tool.Key != KeyboardKey.Null && Raylib.IsKeyPressed(tool.Key)) _tool = tool;
 
         if (Raylib.IsKeyPressed(KeyboardKey.Space)) _paused = !_paused;
         if (Raylib.IsKeyPressed(KeyboardKey.Period) && _paused) _world.Step();
         if (Raylib.IsKeyPressed(KeyboardKey.H)) _showStatus = !_showStatus;
+        if (Raylib.IsKeyPressed(KeyboardKey.L)) SelectShape((Shape)(((int)_shape + 1) % ShapeNames.Length));
         if (Raylib.IsKeyPressed(KeyboardKey.V)) _view = (View)(((int)_view + 1) % ViewNames.Length);
         if (Raylib.IsKeyPressed(KeyboardKey.Up)) ChangeSpeed(faster: true);
         if (Raylib.IsKeyPressed(KeyboardKey.Down)) ChangeSpeed(faster: false);
         if (Raylib.IsKeyPressed(KeyboardKey.C)) LoadScenario(ScenarioHints.Empty);
-        if (Raylib.IsKeyPressed(KeyboardKey.R)) LoadScenario(_scenario);
+        if (Raylib.IsKeyPressed(KeyboardKey.R)) Restart();
         if (Raylib.IsKeyPressed(KeyboardKey.N))
             LoadScenario(ScenarioHints.Names[(Array.IndexOf(ScenarioHints.Names, _scenario) + 1) % ScenarioHints.Names.Length]);
         if (Raylib.IsKeyPressed(KeyboardKey.Tab)) SwitchSolver((_solver + 1) % Solvers.Names.Length);
@@ -100,19 +153,137 @@ public sealed class GameWindow : IDisposable
     private void ChangeSpeed(bool faster) =>
         _ticksPerFrame = Math.Clamp(faster ? _ticksPerFrame * 2 : _ticksPerFrame / 2, 1, MaxTicksPerFrame);
 
+    private void SelectShape(Shape shape)
+    {
+        _shape = shape;
+        _drag = null;
+    }
+
     private void LoadScenario(string name)
     {
+        _history.Add(Now());
         _scenario = name;
-        _world.Load(Scenarios.Create(name, _options.Width, _options.Height, _random.Next()));
+        _file = null;
+        _world.Load(Scenarios.Create(name, _world.Width, _world.Height, _random.Next()));
+    }
+
+    private void Restart()
+    {
+        if (_file is null) LoadScenario(_scenario);
+        else OpenWorld(_file);
+    }
+
+    private Moment Now() => new(SavedWorld.Of(_world), _scenario, _file);
+
+    private void Undo()
+    {
+        if (_history.Undo(Now) is { } moment) GoTo(moment);
+        else Say("There is nothing to undo.");
+    }
+
+    private void Redo()
+    {
+        if (_history.Redo(Now) is { } moment) GoTo(moment);
+        else Say("There is nothing to redo.");
+    }
+
+    private void GoTo(Moment moment)
+    {
+        Show(moment.World);
+        _scenario = moment.Scenario;
+        _file = moment.File;
+    }
+
+    private void AskWhereToSave()
+    {
+        // The world as it is now, however long it takes to find a name.
+        _worldToSave = SavedWorld.Of(_world);
+        StartDialog(save: true, _file ?? $"{ScenarioHints.Title(_scenario)}.{WorldFile.Extension}");
+    }
+
+    private void AskWhatToOpen()
+    {
+        _worldToSave = null;
+        StartDialog(save: false, "");
+    }
+
+    private unsafe void StartDialog(bool save, string suggestion)
+    {
+        _drag = null;
+        _isPainting = false;
+        _dialog = FileDialogs.Ask(save, (nint)Raylib.GetWindowHandle(), suggestion);
+    }
+
+    private void FinishDialog()
+    {
+        if (_dialog is not { IsCompleted: true }) return;
+        string? path = _dialog.IsCompletedSuccessfully ? _dialog.Result : null;
+        if (_dialog.Exception is { } e) Say(e.InnerException!.Message);
+        _dialog = null;
+        if (path is null) return;
+        if (_worldToSave is null) OpenWorld(path);
+        else SaveWorld(path, _worldToSave);
+        _worldToSave = null;
+    }
+
+    private void SaveWorld(string path, SavedWorld world)
+    {
+        try
+        {
+            WorldFile.Save(path, world);
+            _file = path;
+            Say($"Saved {Path.GetFileName(path)}.");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Say($"Could not save. {e.Message}");
+        }
+    }
+
+    private void OpenWorld(string path, bool isUndoable = true)
+    {
+        try
+        {
+            SavedWorld world = WorldFile.Open(path);
+            if (isUndoable) _history.Add(Now());
+            Show(world);
+            _file = path;
+            Say($"Opened {Path.GetFileName(path)}.");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Say($"Could not open {Path.GetFileName(path)}. {e.Message}");
+        }
+    }
+
+    /// <summary>Replaces the world, and changes the size of the window if the new one has another size.</summary>
+    private void Show(SavedWorld saved)
+    {
+        _drag = null;
+        if (saved.Width != _world.Width || saved.Height != _world.Height)
+        {
+            ISimulation next = Solvers.Create(Solvers.Names[_solver], saved.Width, saved.Height);
+            _world.Dispose();
+            _world = next;
+            PrepareDrawing();
+            Raylib.SetWindowSize(_worldWidth + PanelWidth, Math.Max(_worldHeight, PanelHeight));
+            _msPerTick = 0;
+        }
+        _world.Load(saved.Cells);
+    }
+
+    private void Say(string message)
+    {
+        _message = message;
+        _messageStart = Stopwatch.GetTimestamp();
     }
 
     /// <summary>Moves the current world over to another solver, in the middle of whatever is going on.</summary>
     private void SwitchSolver(int solver)
     {
-        var cells = new Cell[_world.Width * _world.Height];
-        _world.Save(cells);
-        ISimulation next = Solvers.Create(Solvers.Names[solver], _options.Width, _options.Height);
-        next.Load(cells);
+        SavedWorld saved = SavedWorld.Of(_world);
+        ISimulation next = Solvers.Create(Solvers.Names[solver], saved.Width, saved.Height);
+        next.Load(saved.Cells);
         _world.Dispose();
         _world = next;
         _solver = solver;
@@ -122,51 +293,79 @@ public sealed class GameWindow : IDisposable
     private void HandleMouse()
     {
         Vector2 mouse = Raylib.GetMousePosition();
-        bool pressed = Raylib.IsMouseButtonPressed(MouseButton.Left) || Raylib.IsMouseButtonPressed(MouseButton.Right);
-        bool erase = Raylib.IsMouseButtonDown(MouseButton.Right);
-        bool down = erase || Raylib.IsMouseButtonDown(MouseButton.Left);
+        (int X, int Y) cell = CellAt(mouse);
+        bool left = Raylib.IsMouseButtonPressed(MouseButton.Left), right = Raylib.IsMouseButtonPressed(MouseButton.Right);
+
+        if (_drag is { } drag)
+        {
+            if (drag.Button == MouseButton.Left ? right : left) _drag = null; // The other button cancels.
+            else if (!Raylib.IsMouseButtonDown(drag.Button))
+            {
+                _history.Add(Now());
+                Paint(_shape, drag.From, EndOf(drag, cell), drag.Tool);
+                _drag = null;
+            }
+            return;
+        }
 
         // A stroke must start in the world, so that clicks in the panel never paint.
-        if (pressed) _isPainting = IsInWorld(mouse) && !_listIsOpen;
-        Vector2 position = mouse / _options.Scale;
-        if (pressed && _isPainting && !erase && _tool.FlipsSwitches) Switches.Flip(_world, (int)position.X, (int)position.Y, _brushRadius);
-        else if (down && _isPainting && (erase || !_tool.FlipsSwitches))
+        if (left || right)
         {
-            // Fill in the path since the last frame, so that quick strokes have no gaps.
-            Tool tool = erase ? Toolbox.Eraser : _tool;
-            int steps = Math.Max(1, (int)(Vector2.Distance(position, _lastMouse) / Math.Max(1, _brushRadius / 2f)));
-            for (int i = 1; i <= steps; i++) Paint(Vector2.Lerp(_lastMouse, position, (float)i / steps), tool);
+            _isPainting = false;
+            if (!IsInWorld(mouse) || _listIsOpen) return;
+            Tool tool = right ? Toolbox.Eraser : _tool;
+            if (tool.FlipsSwitches)
+            {
+                Moment before = Now();
+                if (Switches.Flip(_world, cell.X, cell.Y, _brushRadius)) _history.Add(before);
+                return;
+            }
+            if (_shape != Shape.Brush)
+            {
+                _drag = new Drag(cell, tool, right ? MouseButton.Right : MouseButton.Left);
+                return;
+            }
+            _history.Add(Now());
+            _isPainting = true;
+            _lastCell = cell;
         }
-        _lastMouse = position;
+
+        bool erase = Raylib.IsMouseButtonDown(MouseButton.Right);
+        if (!erase && !Raylib.IsMouseButtonDown(MouseButton.Left)) _isPainting = false;
+        if (!_isPainting) return;
+
+        // From where the mouse was in the last frame, so that quick strokes have no gaps.
+        if (erase || !_tool.FlipsSwitches) Paint(Shape.Brush, _lastCell, cell, erase ? Toolbox.Eraser : _tool);
+        _lastCell = cell;
     }
+
+    private (int X, int Y) CellAt(Vector2 mouse) => ((int)MathF.Floor(mouse.X / _scale), (int)MathF.Floor(mouse.Y / _scale));
+
+    private (int X, int Y) EndOf(Drag drag, (int X, int Y) mouse) =>
+        Raylib.IsKeyDown(KeyboardKey.LeftShift) || Raylib.IsKeyDown(KeyboardKey.RightShift) ? Shapes.Snap(_shape, drag.From, mouse) : mouse;
 
     private bool IsInWorld(Vector2 mouse) => mouse.X >= 0 && mouse.X < _worldWidth && mouse.Y >= 0 && mouse.Y < _worldHeight;
 
-    private void Paint(Vector2 centre, Tool tool)
+    private void Paint(Shape shape, (int X, int Y) from, (int X, int Y) to, Tool tool)
     {
         // Loose material goes into free cells only; solids and the eraser cover everything.
-        // It is scattered, except when it is hot: thinly spread lava would freeze at once.
+        // The brush scatters it, except when it is hot: thinly spread lava would freeze at once.
         Core.Material material = Materials.Get(tool.Element);
-        bool isLoose = material.IsMovable, isScattered = isLoose && material.InitialHeat <= 0;
-        int cx = (int)centre.X, cy = (int)centre.Y;
-        for (int y = Math.Max(0, cy - _brushRadius); y <= Math.Min(_world.Height - 1, cy + _brushRadius); y++)
-            for (int x = Math.Max(0, cx - _brushRadius); x <= Math.Min(_world.Width - 1, cx + _brushRadius); x++)
+        bool isLoose = material.IsMovable, isScattered = shape == Shape.Brush && isLoose && material.InitialHeat <= 0;
+        foreach ((int x, int y) in Shapes.Cells(shape, from, to, _brushRadius, _world.Width, _world.Height))
+        {
+            if (tool.HeatChange != 0)
             {
-                int dx = x - cx, dy = y - cy;
-                if (dx * dx + dy * dy > _brushRadius * _brushRadius) continue;
-                if (tool.HeatChange != 0)
-                {
-                    Cell cell = _world[x, y];
-                    cell.Heat = (short)Math.Clamp(cell.Heat + tool.HeatChange, Heat.Min, Heat.Max);
-                    _world[x, y] = cell;
-                    continue;
-                }
-                if (isLoose && !_world[x, y].IsEmpty || isScattered && _random.Next(4) != 0) continue;
-                // New switches are closed, so that a new circuit works at once.
-                _world[x, y] = Materials.NewCell(tool.Element, tool.Element == ElementId.Switch ? 1 : _random.Next(2));
+                Cell cell = _world[x, y];
+                cell.Heat = (short)Math.Clamp(cell.Heat + tool.HeatChange, Heat.Min, Heat.Max);
+                _world[x, y] = cell;
+                continue;
             }
+            if (isLoose && !_world[x, y].IsEmpty || isScattered && _random.Next(4) != 0) continue;
+            // New switches are closed, so that a new circuit works at once.
+            _world[x, y] = Materials.NewCell(tool.Element, tool.Element == ElementId.Switch ? 1 : _random.Next(2));
+        }
     }
-
     private void Simulate()
     {
         long start = Stopwatch.GetTimestamp();
@@ -193,23 +392,53 @@ public sealed class GameWindow : IDisposable
 
         Raylib.BeginDrawing();
         Raylib.ClearBackground(new Color(28, 31, 38, 255));
-        Raylib.DrawTextureEx(_texture, Vector2.Zero, 0, _options.Scale, Color.White);
+        Raylib.DrawTextureEx(_texture, Vector2.Zero, 0, _scale, Color.White);
 
         Vector2 mouse = Raylib.GetMousePosition();
-        if (IsInWorld(mouse))
-        {
-            Raylib.BeginScissorMode(0, 0, _worldWidth, _worldHeight);
-            Raylib.DrawCircleLinesV(mouse, Math.Max(1, _brushRadius * _options.Scale), Color.LightGray);
-            Raylib.EndScissorMode();
-        }
+        Raylib.BeginScissorMode(0, 0, _worldWidth, _worldHeight);
+        if (_drag is not null) DrawDrag(_drag, CellAt(mouse));
+        else if (IsInWorld(mouse) && _shape != Shape.Block) Raylib.DrawCircleLinesV(mouse, Math.Max(1, _brushRadius * _scale), Color.LightGray);
+        Raylib.EndScissorMode();
 
         _ui.BeginFrame();
+        _ui.IsBlocked = _dialog is not null;
         DrawPanel();
         if (_showStatus)
+        {
             _ui.Overlay(6, 6, $"{Raylib.GetFPS()} fps    {_msPerTick:F3} ms per tick    {_ticksLastFrame} of {_ticksPerFrame} ticks per frame" +
                               (_paused ? "    PAUSED" : ""));
+            if (IsInWorld(mouse)) _ui.Overlay(6, 35, DescribeMouse(CellAt(mouse)));
+        }
         if (_ui.Hint != "") _ui.Overlay(6, _worldHeight - 32, _ui.Hint);
+        if (_message != "" && Stopwatch.GetElapsedTime(_messageStart) < MessageTime) _ui.Overlay(6, _worldHeight - 61, _message);
         Raylib.EndDrawing();
+    }
+
+    private string DescribeMouse((int X, int Y) cell)
+    {
+        string text = $"{Readout.For(_world[cell.X, cell.Y])}    at {cell.X}, {cell.Y}";
+        if (_drag is null) return text;
+        (int X, int Y) to = EndOf(_drag, cell);
+        return $"{text}    {Math.Abs(to.X - _drag.From.X) + 1} x {Math.Abs(to.Y - _drag.From.Y) + 1}";
+    }
+
+    /// <summary>Shows where the shape will go.</summary>
+    private void DrawDrag(Drag drag, (int X, int Y) mouse)
+    {
+        var color = new Color(255, 255, 255, 110);
+        (int X, int Y) to = EndOf(drag, mouse);
+        float thickness = (2 * _brushRadius + 1) * _scale;
+        if (_shape == Shape.Line)
+        {
+            var half = new Vector2(0.5f);
+            Raylib.DrawLineEx((new Vector2(drag.From.X, drag.From.Y) + half) * _scale, (new Vector2(to.X, to.Y) + half) * _scale, thickness, color);
+            return;
+        }
+        int margin = _shape == Shape.Frame ? _brushRadius : 0;
+        float width = Math.Abs(to.X - drag.From.X) + 1 + 2 * margin, height = Math.Abs(to.Y - drag.From.Y) + 1 + 2 * margin;
+        var area = new Rectangle((Math.Min(drag.From.X, to.X) - margin) * _scale, (Math.Min(drag.From.Y, to.Y) - margin) * _scale, width * _scale, height * _scale);
+        if (_shape == Shape.Block || 2 * thickness >= Math.Min(area.Width, area.Height)) Raylib.DrawRectangleRec(area, color);
+        else Raylib.DrawRectangleLinesEx(area, thickness, color);
     }
 
     private void DrawPanel()
@@ -224,22 +453,27 @@ public sealed class GameWindow : IDisposable
             y += HeadingHeight;
         }
 
-        const float third = (width - 2 * 4) / 3f;
-        _ui.IsBlocked = _listIsOpen;
+        const float third = (width - 2 * 4) / 3f, quarter = (width - 3 * 4) / 4f;
+        _ui.IsBlocked = _listIsOpen || _dialog is not null;
         bool wasOpen = _listIsOpen;
 
         Heading("Scenario");
         Rectangle list = Row();
-        if (_ui.Button(list, ScenarioHints.Title(_scenario), "Choose another starting world.  Next: N")) _listIsOpen = true;
+        if (_ui.Button(list, WorldTitle(), "Choose another starting world.  Next: N")) _listIsOpen = true;
         _ui.DownArrow(list);
         NextRow();
-        if (_ui.Button(Row(0, third), "Restart", "Start this scenario again.", key: "R")) LoadScenario(_scenario);
+        if (_ui.Button(Row(0, third), "Restart", "Start this world again.", key: "R")) Restart();
         if (_ui.Button(Row(third + 4, third), "Clear", "Empty the world.", key: "C")) LoadScenario(ScenarioHints.Empty);
         if (_ui.Button(Row(2 * (third + 4), third), _paused ? "Resume" : "Pause", "Stop time. You can still paint.  Key: Space", _paused)) _paused = !_paused;
         NextRow();
         if (_ui.Button(Row(0, third), "Slower", "Fewer ticks per frame.  Key: Down")) ChangeSpeed(faster: false);
         if (_ui.Button(Row(third + 4, third), "Faster", "More ticks per frame.  Key: Up")) ChangeSpeed(faster: true);
         if (_ui.Button(Row(2 * (third + 4), third), "Step", "One tick, while paused.", key: ".") && _paused) _world.Step();
+        NextRow();
+        if (_ui.Button(Row(0, quarter), "Save", "Save the world to a file.  Key: Ctrl+S")) AskWhereToSave();
+        if (_ui.Button(Row(quarter + 4, quarter), "Open", "Open a saved world. You can also drop a file on the window.  Key: Ctrl+O")) AskWhatToOpen();
+        if (_ui.Button(Row(2 * (quarter + 4), quarter), "Undo", "Take the whole world back to just before your last change.  Key: Ctrl+Z")) Undo();
+        if (_ui.Button(Row(3 * (quarter + 4), quarter), "Redo", "Return to where you were before the undo.  Key: Ctrl+Y")) Redo();
         NextRow();
 
         Heading("View");
@@ -250,6 +484,11 @@ public sealed class GameWindow : IDisposable
         Heading("Solver");
         int solver = _ui.Choice(Row(), SolverTitles, _solver, "Who does the work. The world stays the same.  Key: Tab");
         if (solver >= 0 && solver != _solver) SwitchSolver(solver);
+        NextRow();
+
+        Heading("Draw with");
+        int shape = _ui.Choice(Row(), ShapeNames, (int)_shape, "Drag out a line, frame or block. Hold Shift for straight lines and squares.  Key: L");
+        if (shape >= 0) SelectShape((Shape)shape);
         NextRow();
 
         foreach (ToolGroup group in Toolbox.Groups)
@@ -274,6 +513,13 @@ public sealed class GameWindow : IDisposable
         if (wasOpen) DrawScenarioList(list);
     }
 
+    private string WorldTitle()
+    {
+        const int longest = 30;
+        string title = _file is null ? ScenarioHints.Title(_scenario) : Path.GetFileNameWithoutExtension(_file);
+        return title.Length <= longest ? title : title[..(longest - 3)] + "...";
+    }
+
     private void DrawScenarioList(Rectangle below)
     {
         const int row = RowHeight + 1;
@@ -284,7 +530,7 @@ public sealed class GameWindow : IDisposable
         {
             string name = ScenarioHints.Names[i];
             var area = new Rectangle(below.X, frame.Y + 2 + i * row, below.Width, RowHeight);
-            if (_ui.Button(area, ScenarioHints.Title(name), ScenarioHints.For(name), name == _scenario)) LoadScenario(name);
+            if (_ui.Button(area, ScenarioHints.Title(name), ScenarioHints.For(name), _file is null && name == _scenario)) LoadScenario(name);
         }
         if (Raylib.IsMouseButtonPressed(MouseButton.Left)) _listIsOpen = false; // Picked one, or clicked elsewhere.
     }

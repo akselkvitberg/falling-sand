@@ -10,6 +10,7 @@
     <ProjectReference Include="../../src/FallingSand.Readable/FallingSand.Readable.csproj" />
     <ProjectReference Include="../../src/FallingSand.Fast/FallingSand.Fast.csproj" />
     <ProjectReference Include="../../src/FallingSand.Fast.Gpu/FallingSand.Fast.Gpu.csproj" />
+    <ProjectReference Include="../../src/FallingSand.Game/FallingSand.Game.csproj" />
   </ItemGroup>
 
   <ItemGroup>
