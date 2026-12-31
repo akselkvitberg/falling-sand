@@ -12,12 +12,27 @@ internal static unsafe class Lanes
 {
     public const int Count = 16;
 
-    /// <summary>A property table, repeated in both halves as the shuffle instruction needs it.</summary>
-    public static Vector256<byte> Table(byte[] values) => Create(Vector128.Create(values), Vector128.Create(values));
+    /// <summary>One property for each of 32 elements. A shuffle can only look up 16 entries, so there are two halves.</summary>
+    public readonly struct Table(byte[] values)
+    {
+        // Each half is repeated in both 128-bit halves of the vector, as the shuffle instruction needs it.
+        public readonly Vector256<byte> First = Create(Vector128.Create(values), Vector128.Create(values));
+        public readonly Vector256<byte> Second = Create(Vector128.Create(values, 16), Vector128.Create(values, 16));
+    }
 
-    public static Vector256<byte> LowTable(short[] values) => Table([.. values.Select(v => (byte)v)]);
+    public static Table LowTable(short[] values) => new([.. values.Select(v => (byte)v)]);
 
-    public static Vector256<byte> HighTable(short[] values) => Table([.. values.Select(v => (byte)(v >> 8))]);
+    public static Table HighTable(short[] values) => new([.. values.Select(v => (byte)(v >> 8))]);
+
+    /// <summary>
+    /// Element ids prepared for lookups. A shuffle yields 0 where the top bit of an index byte is set. The
+    /// additions set it in the upper byte of every lane, and in the lower byte if the id belongs to the other half.
+    /// </summary>
+    public readonly struct Ids(V elements)
+    {
+        public readonly Vector256<byte> First = (elements + N(0x8070)).AsByte();
+        public readonly Vector256<byte> Second = (elements + N(0x80F0)).AsByte();
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static V N(int value) => Create((short)value);
@@ -32,14 +47,22 @@ internal static unsafe class Lanes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static V HasBit(V value, int bits) => ~IsZero(value & N(bits));
 
-    /// <summary>Table lookup by element id. An index byte with its top bit set yields 0, which clears the upper byte.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static V Lookup(Vector256<byte> table, V element) =>
-        Avx2.Shuffle(table, (element | N(0x8000)).AsByte()).AsInt16();
+    public static V Lookup(in Table table, in Ids ids) =>
+        (Avx2.Shuffle(table.First, ids.First) | Avx2.Shuffle(table.Second, ids.Second)).AsInt16();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static V Lookup(Vector256<byte> low, Vector256<byte> high, V element) =>
-        Lookup(low, element) | Lookup(high, element) << 8;
+    public static V Lookup(in Table low, in Table high, in Ids ids) => Lookup(low, ids) | Lookup(high, ids) << 8;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static V Elements(V cells) => cells & N(PackedCell.ElementMask);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static V IsSettled(V cells) => Same(cells & N(PackedCell.VyMask), N(PackedCell.Settled));
+
+    /// <summary>Clears the settled mark, which leaves a speed of zero, in the lanes of <paramref name="where"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static V Unsettle(V cells, V where) => cells ^ (IsSettled(cells) & where & N(PackedCell.Settled));
 
     /// <summary>The size of <paramref name="value"/> with the sign of <paramref name="sign"/>, or 0 if that is 0.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

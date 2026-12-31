@@ -3,7 +3,7 @@ namespace FallingSand.Core;
 /// <summary>Starting worlds shared by the game, the tests and the benchmarks.</summary>
 public static class Scenarios
 {
-    public static readonly string[] Names = ["storm", "hourglass", "dam", "beach", "volcano", "forest", "kettle"];
+    public static readonly string[] Names = ["storm", "hourglass", "dam", "beach", "volcano", "forest", "kettle", "foundry", "saltworks", "demolition"];
 
     public static Cell[] Create(string name, int width, int height, int seed = 1)
     {
@@ -82,6 +82,60 @@ public static class Scenarios
                 painter.Fill(ElementId.Water, width / 4 + 4, height * 5 / 8, width / 2 - 8, height / 8);
                 painter.Fill(ElementId.Lava, width / 4 + 8, height * 3 / 4 + 3, width / 2 - 16, height / 5);
                 painter.Fill(ElementId.Ice, width / 8, height / 8, width * 3 / 4, height / 16);
+                break;
+
+            // Lead and copper melt in iron pots over lava, and run out into moulds.
+            case "foundry":
+                painter.Fill(ElementId.Sand, 0, height * 15 / 16, width, height / 16);
+                for (int i = 0; i < 2; i++)
+                {
+                    int left = width / 16 + i * width / 2, pot = width / 4, wall = Math.Max(3, width / 80);
+                    int top = height / 4, bottom = height / 2, metal = i == 0 ? height / 12 : height / 5;
+                    painter.Fill(ElementId.Lava, left - wall, bottom + wall, pot + 2 * wall, height / 8);
+                    painter.Fill(ElementId.Wall, left - 2 * wall, bottom + wall, wall, height / 8 + wall);
+                    painter.Fill(ElementId.Wall, left + pot + wall, bottom + wall, wall, height / 8 + wall);
+                    painter.Fill(ElementId.Wall, left - 2 * wall, bottom + wall + height / 8, pot + 4 * wall, wall);
+                    painter.Fill(ElementId.Iron, left - wall, top, pot + 2 * wall, bottom - top + wall);
+                    painter.Fill(ElementId.Empty, left, top, pot, bottom - top);
+                    painter.Fill(i == 0 ? ElementId.Lead : ElementId.MoltenCopper, left, bottom - metal, pot, metal);
+                    painter.Replace(ElementId.Iron, ElementId.Empty, left + pot, bottom - wall - 2, wall, wall + 2);
+                    painter.Fill(ElementId.Mercury, left, height * 7 / 8, pot / 2, height / 16);
+                }
+                break;
+
+            // Salt dissolves in water on the left; brine boils dry in an iron pan on the right.
+            case "saltworks":
+                painter.Fill(ElementId.Wall, 0, height * 15 / 16, width, height / 16);
+                painter.Fill(ElementId.Wall, width / 2 - 4, height / 2, 8, height / 2);
+                painter.Fill(ElementId.Water, 0, height * 11 / 16, width / 2 - 4, height / 4);
+                painter.Fill(ElementId.Salt, width / 8, height / 4, width / 8, height / 6);
+                painter.Fill(ElementId.Ice, width * 5 / 16, height * 5 / 8, width / 8, height / 16);
+                painter.Fill(ElementId.Salt, width * 5 / 16, height / 2, width / 8, height / 16);
+                painter.Fill(ElementId.Lava, width / 2 + 4, height * 13 / 16, width / 2 - 4, height / 8);
+                painter.Fill(ElementId.Iron, width / 2 + 4, height * 25 / 32, width / 2 - 4, height / 32);
+                painter.Fill(ElementId.Brine, width / 2 + 4, height * 11 / 16, width / 2 - 4, height * 3 / 32);
+                break;
+
+            // One fire lights two fuses: to TNT buried in a hill, and to an iron cannon loaded with salt.
+            // Nitroglycerin drops onto the beach on the right.
+            case "demolition":
+                painter.Fill(ElementId.Sand, 0, height * 3 / 4, width, height / 4);
+                painter.Fill(ElementId.Sand, width / 16, height * 5 / 8, width / 4, height / 8);
+                painter.Fill(ElementId.Tnt, width / 8, height * 3 / 4, width / 10, height / 20);
+                painter.Fill(ElementId.Fuse, width / 6, height / 2, 3, height / 4);
+                painter.Fill(ElementId.Fuse, width / 6, height / 2, width * 7 / 24, 3);
+                painter.Fill(ElementId.Fuse, width * 11 / 24 - 3, height / 2, 3, height / 4 - 3);
+
+                int bore = Math.Max(4, width / 32), barrel = height / 4, cannon = width * 11 / 24 + 4, breech = height * 3 / 4;
+                painter.Fill(ElementId.Iron, cannon - 4, breech - barrel, bore + 8, barrel + 4);
+                painter.Fill(ElementId.Empty, cannon, breech - barrel, bore, barrel);
+                painter.Fill(ElementId.Gunpowder, cannon, breech - barrel / 3, bore, barrel / 3);
+                painter.Fill(ElementId.Salt, cannon, breech - barrel * 2 / 3, bore, barrel / 3);
+                painter.Fill(ElementId.Fuse, cannon - 7, breech - 8, 7, 5);
+
+                painter.Fill(ElementId.Water, width * 5 / 8, height * 3 / 4, width / 8, height / 8);
+                painter.Fill(ElementId.Nitroglycerin, width * 7 / 8, height / 16, width / 32, height / 32);
+                painter.Fill(ElementId.Fire, width / 3, height / 2 - 6, 8, 6);
                 break;
 
             default:

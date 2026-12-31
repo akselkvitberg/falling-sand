@@ -9,7 +9,7 @@ namespace FallingSand.Readable;
 public sealed class Air(int columns, int rows)
 {
     /// <summary>What the grid cells inside an air cell do to the air.</summary>
-    public record struct Source(bool Blocked, int HeatCelsius, int MomentumX, int MomentumY, int Flames);
+    public record struct Source(bool Blocked, int HeatCelsius, int MomentumX, int MomentumY, int Pressure);
 
     private readonly Source[] _sources = new Source[columns * rows];
     private readonly int[] _pressure = new int[columns * rows];
@@ -46,7 +46,7 @@ public sealed class Air(int columns, int rows)
                 UpdateSpeed(x, y);
     }
 
-    /// <summary>Pressure drops where air flows out, and rises where it flows in or where there are flames.</summary>
+    /// <summary>Pressure drops where air flows out, and rises where it flows in or where there are flames and blasts.</summary>
     private void UpdatePressure(int x, int y)
     {
         int index = y * columns + x;
@@ -57,8 +57,8 @@ public sealed class Air(int columns, int rows)
         }
 
         int outflow = SpeedX(x + 1, y) - SpeedX(x, y) + SpeedY(x, y + 1) - SpeedY(x, y);
-        int flames = _sources[index].Flames * AirRules.PressurePerFlame;
-        _pressure[index] = AirRules.Damp(AirRules.Clamp(_pressure[index] - AirRules.Half(outflow) + flames));
+        int added = _sources[index].Pressure * AirRules.PressureUnit;
+        _pressure[index] = AirRules.Damp(AirRules.Clamp(_pressure[index] - AirRules.Half(outflow) + added));
     }
 
     /// <summary>Air speeds up towards lower pressure, along with moving grains, and upward where it is hot.</summary>

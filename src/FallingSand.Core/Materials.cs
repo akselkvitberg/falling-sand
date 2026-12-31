@@ -7,7 +7,10 @@ public enum Kind { Empty, Solid, Gas, Liquid, Powder }
 /// change happens with probability 1/(<paramref name="Rarity"/>+1); Rarity is one less than a power of two, up to 127.
 /// </summary>
 /// <param name="NewHeat">Heat after the change, or null to keep it.</param>
-public sealed record PhaseChange(short Limit, byte Becomes, byte Rarity = 0, short? NewHeat = null);
+/// <param name="OrBecomes">For hot changes: a second outcome that is just as likely.</param>
+/// <param name="AtRest">For cold changes: happens only while the cell is not moving up or down.</param>
+public sealed record PhaseChange(
+    short Limit, byte Becomes, byte Rarity = 0, short? NewHeat = null, byte? OrBecomes = null, bool AtRest = false);
 
 /// <summary>Everything about an element that is plain data. All solvers read the same definitions.</summary>
 public sealed record Material(byte Id, string Name, Kind Kind)
@@ -42,11 +45,20 @@ public sealed record Material(byte Id, string Name, Kind Kind)
     /// <summary>Heat produced per tick while above the ignition temperature, which is <see cref="WhenHot"/>'s limit.</summary>
     public byte BurnHeat { get; init; }
 
+    /// <summary>Landing at this speed or faster ignites the cell. 0 for never.</summary>
+    public byte IgnitionImpact { get; init; }
+
+    /// <summary>Pressure that a cell adds to the air, in units of <see cref="AirRules.PressureUnit"/>. At most 7.</summary>
+    public byte Pressure { get; init; }
+
     /// <summary>Heat that a newly placed cell starts with.</summary>
     public short InitialHeat { get; init; }
 
     public PhaseChange? WhenHot { get; init; }
     public PhaseChange? WhenCold { get; init; }
+
+    /// <summary>Turns into <see cref="ElementId.Blast"/> when hot, and so is set off by a blast next to it.</summary>
+    public bool IsExplosive => WhenHot?.Becomes == ElementId.Blast;
 
     public bool IsMovable => Kind is Kind.Gas or Kind.Liquid or Kind.Powder;
     public bool IsFluid => Kind is Kind.Gas or Kind.Liquid;
@@ -73,7 +85,7 @@ public static class Materials
         new(ElementId.Fire, "Fire", Kind.Gas)
         {
             Density = 1, TerminalSpeed = 7, DragRarity = 7, IsLight = true, Conductivity = 24,
-            InitialHeat = FlameHeat,
+            InitialHeat = FlameHeat, Pressure = 1,
             WhenCold = new(short.MaxValue, ElementId.Empty, Rarity: 63), // Always "cold": it simply burns out.
         },
         new(ElementId.Oil, "Oil", Kind.Liquid)
@@ -118,10 +130,79 @@ public static class Materials
             WhenHot = new(Heat.FromCelsius(250), ElementId.Fire, Rarity: 127, FlameHeat),
         },
         new(ElementId.Wall, "Wall", Kind.Solid) { Conductivity = 5, HeatLoss = 20 },
+
+        // Metals conduct well. Iron melts at a higher temperature than anything here reaches.
+        new(ElementId.Iron, "Iron", Kind.Solid) { Conductivity = 80, HeatLoss = 10 },
+        new(ElementId.Copper, "Copper", Kind.Solid)
+        {
+            Conductivity = 127, HeatLoss = 10,
+            WhenHot = new(Heat.FromCelsius(1085), ElementId.MoltenCopper, Rarity: 7),
+        },
+        new(ElementId.MoltenCopper, "Molten copper", Kind.Liquid)
+        {
+            Density = 8000, TerminalSpeed = 13, SlideSpeed = 5, Conductivity = 60,
+            InitialHeat = Heat.FromCelsius(1280),
+            WhenCold = new(Heat.FromCelsius(900), ElementId.Copper, Rarity: 15, AtRest: true),
+        },
+        new(ElementId.Lead, "Lead", Kind.Solid)
+        {
+            Conductivity = 50, HeatLoss = 10,
+            WhenHot = new(Heat.FromCelsius(327), ElementId.MoltenLead, Rarity: 7),
+        },
+        new(ElementId.MoltenLead, "Molten lead", Kind.Liquid)
+        {
+            Density = 10700, TerminalSpeed = 14, SlideSpeed = 6, Conductivity = 40,
+            InitialHeat = Heat.FromCelsius(600),
+            WhenCold = new(Heat.FromCelsius(250), ElementId.Lead, Rarity: 15, AtRest: true),
+        },
+        new(ElementId.Mercury, "Mercury", Kind.Liquid)
+        {
+            Density = 13500, TerminalSpeed = 15, SinkSpeed = 12, SlideSpeed = 9, IsHeavy = true, Conductivity = 40, HeatLoss = 20,
+        },
+
+        new(ElementId.Salt, "Salt", Kind.Powder)
+        {
+            Density = 1500, TerminalSpeed = 15, SlideSpeed = 2, DragRarity = 31, Conductivity = 12, HeatLoss = 20,
+        },
+        new(ElementId.Brine, "Brine", Kind.Liquid)
+        {
+            Density = 1100, TerminalSpeed = 12, SlideSpeed = 8, Conductivity = 48, HeatLoss = 20,
+            WhenHot = new(Heat.FromCelsius(105), ElementId.Steam, Rarity: 7, OrBecomes: ElementId.Salt),
+        },
+
+        new(ElementId.Gunpowder, "Gunpowder", Kind.Powder)
+        {
+            Density = 1500, TerminalSpeed = 15, SlideSpeed = 2, DragRarity = 31, Conductivity = 16, HeatLoss = 20,
+            WhenHot = new(Heat.FromCelsius(130), ElementId.Blast, Rarity: 3, Heat.Max),
+        },
+        new(ElementId.Tnt, "TNT", Kind.Solid)
+        {
+            Conductivity = 16, HeatLoss = 20,
+            WhenHot = new(Heat.FromCelsius(200), ElementId.Blast, NewHeat: Heat.Max),
+        },
+        new(ElementId.Nitroglycerin, "Nitroglycerin", Kind.Liquid)
+        {
+            Density = 1600, TerminalSpeed = 12, SlideSpeed = 5, Conductivity = 40, HeatLoss = 20, IgnitionImpact = 12,
+            WhenHot = new(Heat.FromCelsius(120), ElementId.Blast, NewHeat: Heat.Max),
+        },
+        new(ElementId.Fuse, "Fuse", Kind.Solid)
+        {
+            Conductivity = 16, HeatLoss = 20, BurnHeat = 255,
+            WhenHot = new(Heat.FromCelsius(150), ElementId.Fire, Rarity: 31, FlameHeat),
+        },
+        new(ElementId.Blast, "Blast", Kind.Gas)
+        {
+            Density = 1, TerminalSpeed = 4, DragRarity = 1, IsLight = true, Conductivity = 127,
+            InitialHeat = Heat.Max, Pressure = 7,
+            WhenCold = new(short.MaxValue, ElementId.Fire, Rarity: 15), // Always "cold", like fire.
+        },
         new(ElementId.Boundary, "Boundary", Kind.Solid),
     ];
 
     private static readonly Material?[] ById = CreateIndex();
+
+    /// <summary>All materials that a world can contain.</summary>
+    public static IEnumerable<Material> Placeable => All.Where(m => IsPlaceable(m.Id));
 
     public static Material Get(byte id) =>
         ById[id] ?? throw new ArgumentException($"There is no built-in element {id}.");

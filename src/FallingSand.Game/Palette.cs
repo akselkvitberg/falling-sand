@@ -12,7 +12,7 @@ public static class Palette
 
     private static uint[] Create()
     {
-        var colors = new uint[32];
+        var colors = new uint[2 * ElementId.Limit];
         void Set(byte element, int first, int second)
         {
             colors[element * 2] = Rgb(first >> 16, first >> 8 & 255, first & 255);
@@ -31,6 +31,19 @@ public static class Palette
         Set(ElementId.Ice, 0xA6DCF2, 0xB9E6F8);
         Set(ElementId.Wood, 0x6E4524, 0x7C5030);
         Set(ElementId.Oil, 0x3A2C3F, 0x45354A);
+        Set(ElementId.Iron, 0x8C929C, 0x969CA6);
+        Set(ElementId.Copper, 0xB8683C, 0xC27446);
+        Set(ElementId.MoltenCopper, 0xFF9A3C, 0xFFB257);
+        Set(ElementId.Lead, 0x5A6374, 0x636D7F);
+        Set(ElementId.MoltenLead, 0xC9A9B4, 0xD8BAC4);
+        Set(ElementId.Mercury, 0xC4CAD4, 0xDCE1EA);
+        Set(ElementId.Salt, 0xE9E6E1, 0xF8F6F2);
+        Set(ElementId.Brine, 0x3B9DB5, 0x46A9C0);
+        Set(ElementId.Gunpowder, 0x32343A, 0x44474F);
+        Set(ElementId.Tnt, 0xB32430, 0xC02E3A);
+        Set(ElementId.Nitroglycerin, 0xB9C94A, 0xC6D65A);
+        Set(ElementId.Fuse, 0x7E8A4E, 0x8B975A);
+        Set(ElementId.Blast, 0xFFF0B0, 0xFFFFFF);
         return colors;
     }
 }

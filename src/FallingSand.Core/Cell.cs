@@ -17,9 +17,28 @@ public static class ElementId
     public const byte Ice = 9;
     public const byte Wood = 10;
     public const byte Oil = 11;
+    public const byte Iron = 12;
+    public const byte Copper = 13;
+    public const byte MoltenCopper = 14;
 
     /// <summary>What lies outside the world: like wall, but it does not conduct heat.</summary>
     public const byte Boundary = 15;
+
+    public const byte Lead = 16;
+    public const byte MoltenLead = 17;
+    public const byte Mercury = 18;
+    public const byte Salt = 19;
+    public const byte Brine = 20;
+    public const byte Gunpowder = 21;
+    public const byte Tnt = 22;
+    public const byte Nitroglycerin = 23;
+    public const byte Fuse = 24;
+
+    /// <summary>The short-lived gas of an explosion.</summary>
+    public const byte Blast = 25;
+
+    /// <summary>Built-in ids are below this, which is what fits in the fast solvers' cells.</summary>
+    public const int Limit = 32;
 }
 
 /// <summary>One grid cell, and the common currency between all solvers.</summary>

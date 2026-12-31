@@ -21,17 +21,17 @@ internal sealed unsafe class AirField : IDisposable
     private const int CellsPerTask = RowsPerTask * AirRules.CellSize;
     private const int FieldCount = 10;
 
-    /// <summary>Flames are counted in the upper byte of a lane, filled cells in the lower.</summary>
-    private const int FlameUnit = 256;
+    /// <summary>Added pressure is summed up in the upper byte of a lane, filled cells in the lower.</summary>
+    private const int PressureShift = 8;
 
-    private static readonly Vector256<byte> Flags = Table(Traits.Flags);
+    private static readonly Table Flags = new(Traits.Flags), Pressures = new(Traits.Pressure);
 
     private readonly int _columns, _rows, _stride, _taskCount;
     private readonly nuint _fieldLength;
     private readonly short* _allocation;
 
     // Sources, summed up from the grid cells. Blocked is a mask: -1 or 0.
-    private readonly short* _blocked, _heat, _momentumX, _momentumY, _flames;
+    private readonly short* _blocked, _heat, _momentumX, _momentumY, _addedPressure;
     private readonly short* _pressure, _speedX, _speedY, _windX, _windY;
 
     private readonly ChunkMap _chunks;
@@ -56,7 +56,7 @@ internal sealed unsafe class AirField : IDisposable
         _heat = Field(1);
         _momentumX = Field(2);
         _momentumY = Field(3);
-        _flames = Field(4);
+        _addedPressure = Field(4);
         _pressure = Field(5);
         _speedX = Field(6);
         _speedY = Field(7);
@@ -120,17 +120,17 @@ internal sealed unsafe class AirField : IDisposable
 
                     // Sums of four neighbours. Each half then holds heat, momentum X, momentum Y and counts, two of each.
                     V sums = Avx2.HorizontalAdd(Avx2.HorizontalAdd(heat, momentumX), Avx2.HorizontalAdd(momentumY, counts));
-                    V flames = sums >> 8 & Create(0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, 0, -1, -1);
-                    V filled = sums & N(FlameUnit - 1);
+                    V added = sums >> PressureShift & Create(0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, 0, -1, -1);
+                    V filled = sums & N((1 << PressureShift) - 1);
                     V blocked = GreaterThan(filled, N(AirRules.BlockingCells - 1));
 
                     nint at = (nint)y * _stride + x / 4;
                     StorePart(sums, 0, _heat + at);
                     StorePart(sums, 1, _momentumX + at);
                     StorePart(sums, 2, _momentumY + at);
-                    StorePart(flames, 3, _flames + at);
+                    StorePart(added, 3, _addedPressure + at);
                     StorePart(blocked, 3, _blocked + at);
-                    anySource |= sums & Create(-1, -1, -1, -1, -1, -1, 0, 0, -1, -1, -1, -1, -1, -1, 0, 0) | flames;
+                    anySource |= sums & Create(-1, -1, -1, -1, -1, -1, 0, 0, -1, -1, -1, -1, -1, -1, 0, 0) | added;
                 }
             }
         if (anySource != V.Zero) Volatile.Write(ref _hasSources, 1);
@@ -140,12 +140,12 @@ internal sealed unsafe class AirField : IDisposable
     private static void Add(Row row, int x, ref V heat, ref V momentumX, ref V momentumY, ref V counts)
     {
         V cell = Load(row.Cells + x);
-        V element = cell & N(PackedCell.ElementMask);
-        V filled = IsZero(Lookup(Flags, element) & N((int)Flag.Thin));
+        var ids = new Ids(Elements(cell));
+        V filled = IsZero(Lookup(Flags, ids) & N((int)Flag.Thin));
         heat += Load(row.Heat + x) >> 4;
         momentumX += filled & cell << 5 >> 11;
-        momentumY += filled & cell >> PackedCell.VyShift;
-        counts += (filled & N(1)) + (Same(element, N(ElementId.Fire)) & N(FlameUnit));
+        momentumY += filled & Unsettle(cell, filled) >> PackedCell.VyShift;
+        counts += (filled & N(1)) + (Lookup(Pressures, ids) << PressureShift);
     }
 
     /// <summary>Stores the two values of pair <paramref name="part"/> from each half of the vector.</summary>
@@ -164,8 +164,8 @@ internal sealed unsafe class AirField : IDisposable
             for (nint at = row; at < row + _columns; at += Lanes.Count)
             {
                 V outflow = Load(_speedX + at + 1) - Load(_speedX + at) + Load(_speedY + at + _stride) - Load(_speedY + at);
-                V flames = Load(_flames + at) * N(AirRules.PressurePerFlame);
-                V pressure = Damp(Clamp(Load(_pressure + at) - Divide(outflow, 1) + flames));
+                V added = Load(_addedPressure + at) * N(AirRules.PressureUnit);
+                V pressure = Damp(Clamp(Load(_pressure + at) - Divide(outflow, 1) + added));
                 AndNot(pressure, Load(_blocked + at)).Store(_pressure + at);
             }
         }

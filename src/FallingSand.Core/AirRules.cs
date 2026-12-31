@@ -21,7 +21,8 @@ public static class AirRules
 
     public const int Limit = 8191;
     public const int MaxBuoyancy = 256;
-    public const int PressurePerFlame = 64;
+    /// <summary>See <see cref="Material.Pressure"/>.</summary>
+    public const int PressureUnit = 64;
 
     public static int Clamp(int value) => Math.Clamp(value, -Limit, Limit);
 

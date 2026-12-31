@@ -4,8 +4,8 @@ namespace FallingSand.Readable;
 
 /// <summary>
 /// The reference solver: one thread, one cell array, and the rules applied pair by pair.
-/// This class only decides who meets whom. See <see cref="MotionRules"/>, <see cref="HeatRules"/> and
-/// <see cref="Air"/> for what happens then.
+/// This class only decides who meets whom. See <see cref="MotionRules"/>, <see cref="HeatRules"/>,
+/// <see cref="ContactRules"/> and <see cref="Air"/> for what happens then.
 /// </summary>
 public sealed class ReadableSimulation : ISimulation
 {
@@ -14,6 +14,7 @@ public sealed class ReadableSimulation : ISimulation
     private readonly ElementSet _elements;
     private readonly MotionRules _motion;
     private readonly HeatRules _heat;
+    private readonly ContactRules _contact;
     private readonly Air _air;
     private Cell _outside;
 
@@ -28,6 +29,7 @@ public sealed class ReadableSimulation : ISimulation
         _elements = elements ?? ElementSet.CreateDefault();
         _motion = new MotionRules(_elements);
         _heat = new HeatRules(_elements);
+        _contact = new ContactRules(_elements);
         _air = new Air(width / AirRules.CellSize, height / AirRules.CellSize);
     }
 
@@ -72,19 +74,20 @@ public sealed class ReadableSimulation : ISimulation
     /// <summary>Sums up what the 4x4 cells from (left, top) do to the air.</summary>
     private Air.Source SourceAt(int left, int top)
     {
-        int filled = 0, heat = 0, momentumX = 0, momentumY = 0, flames = 0;
+        int filled = 0, heat = 0, momentumX = 0, momentumY = 0, pressure = 0;
         for (int y = top; y < top + AirRules.CellSize; y++)
             for (int x = left; x < left + AirRules.CellSize; x++)
             {
                 ref Cell cell = ref At(x, y);
                 heat += cell.Heat >> 4;
-                if (cell.Element == ElementId.Fire) flames++;
-                if (_elements[cell].Material.IsThin) continue;
+                Material material = _elements[cell].Material;
+                pressure += material.Pressure;
+                if (material.IsThin) continue;
                 filled++;
                 momentumX += cell.Vx;
                 momentumY += cell.Vy;
             }
-        return new Air.Source(filled >= AirRules.BlockingCells, heat, momentumX, momentumY, flames);
+        return new Air.Source(filled >= AirRules.BlockingCells, heat, momentumX, momentumY, pressure);
     }
 
     /// <summary>Everything a cell does without a partner.</summary>
@@ -115,6 +118,7 @@ public sealed class ReadableSimulation : ISimulation
                 Roll roll = RollAt(row, x);
                 _heat.Exchange(ref top, ref bottom);
                 HeatRules.Convect(ref top, ref bottom, roll);
+                _contact.TouchVertically(ref top, ref bottom, roll);
                 _motion.MeetVertically(ref top, ref bottom, roll);
             }
         }
@@ -142,6 +146,7 @@ public sealed class ReadableSimulation : ISimulation
             {
                 ref Cell left = ref At(x, y), right = ref At(x + 1, y);
                 _heat.Exchange(ref left, ref right);
+                _contact.TouchHorizontally(ref left, ref right);
                 _motion.MeetHorizontally(ref left, ref right, RollAt(row, x));
             }
         }

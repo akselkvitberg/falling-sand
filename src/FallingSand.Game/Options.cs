@@ -16,11 +16,11 @@ public sealed record Options
     /// <summary>If set, writes PNG files to this folder instead of opening a window.</summary>
     public string? SnapshotFolder { get; init; }
 
-    public const string Help = """
+    public static readonly string Help = $"""
         Falling sand
 
           --solver readable|cpu|gpu     (default cpu)
-          --scenario hourglass|dam|storm|beach|volcano|forest|kettle|empty
+          --scenario {string.Join("|", ScenarioHints.Names)}
           --size 640x384                both multiples of 64
           --scale 2                     screen pixels per cell
           --ticks 4                     simulation ticks per frame

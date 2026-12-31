@@ -7,6 +7,12 @@ public sealed class MotionRules(ElementSet elements)
 {
     private const int WanderSpeed = 2;
 
+    /// <summary>From this speed on, a blocked grain passes its speed on, so that explosions can throw a whole heap.</summary>
+    private const int ShockSpeed = 10;
+
+    /// <summary>Sideways speed that a grain gets when a shock passes it upward.</summary>
+    private const int ShockScatter = 2;
+
     /// <summary>Gravity, buoyancy and the pull of the wind.</summary>
     public void ApplyForces(ref Cell cell, Wind wind, Roll roll)
     {
@@ -38,6 +44,13 @@ public sealed class MotionRules(ElementSet elements)
         {
             bool topIsRising = speedAbove < -1;
             if (topIsRising) bottom.Vy = (sbyte)Math.Max(speedAbove, speedBelow);
+            else if (speedBelow <= -ShockSpeed && IsDense(top) && IsDense(bottom))
+            {
+                top.Vy = (sbyte)(speedBelow + roll.ShockLoss);
+                top.Vx = Speed.Clamp(top.Vx + roll.Sign * ShockScatter);
+                top.Settled = false;
+                bottom.Vy = 0;
+            }
             else if (!top.IsEmpty)
             {
                 bottom.Vy = 0;
@@ -57,6 +70,7 @@ public sealed class MotionRules(ElementSet elements)
 
             int impact = top.Vy;
             top.Vy = 0;
+            if (element.Material.IgnitionImpact is > 0 and var limit && impact >= limit) top.Heat = Materials.FlameHeat;
             element.OnLanded(ref top, ref bottom, impact, roll);
         }
     }
@@ -124,10 +138,31 @@ public sealed class MotionRules(ElementSet elements)
         else if (rightPushes && elements[right].CanDisplace(elements[left])) MoveSideways(ref right, ref left, roll);
         else
         {
+            int leftSpeed = left.Vx, rightSpeed = right.Vx;
             if (leftPushes) Block(ref left, ref right);
             if (rightPushes) Block(ref right, ref left);
+            if (IsDense(left) && IsDense(right)) PassShockOn(ref left, ref right, leftSpeed, rightSpeed, roll);
         }
     }
+
+    private static void PassShockOn(ref Cell left, ref Cell right, int leftSpeed, int rightSpeed, Roll roll)
+    {
+        bool toRight = leftSpeed >= ShockSpeed, toLeft = rightSpeed <= -ShockSpeed;
+        if (toRight)
+        {
+            right.Vx = (sbyte)Math.Max(rightSpeed, leftSpeed - roll.ShockLoss);
+            right.Settled = false;
+            if (!toLeft) left.Vx = 0;
+        }
+        if (toLeft)
+        {
+            left.Vx = (sbyte)Math.Min(leftSpeed, rightSpeed + roll.ShockLoss);
+            left.Settled = false;
+            if (!toRight) right.Vx = 0;
+        }
+    }
+
+    private bool IsDense(in Cell cell) => elements[cell] is Powder or Liquid;
 
     private void MoveSideways(ref Cell self, ref Cell other, Roll roll)
     {

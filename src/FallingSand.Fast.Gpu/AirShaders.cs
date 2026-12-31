@@ -3,40 +3,42 @@ using ComputeSharp;
 namespace FallingSand.Fast.Gpu;
 
 // The air simulation of the readable solver's Air class, one air cell per thread. Integer division in
-// shaders rounds towards zero, as in C#. Sources hold heat, momentum X, momentum Y, and in W the number
-// of flames plus Blocked if the air cell is filled.
+// shaders rounds towards zero, as in C#. Sources hold heat, momentum X, momentum Y, and in W the
+// added pressure plus Blocked if the air cell is filled.
 
 /// <summary>Sums up what each 4x4 block of grid cells does to the air.</summary>
 [ThreadGroupSize(8, 8, 1)]
 [GeneratedComputeShaderDescriptor]
 internal readonly partial struct GatherShader(
     ReadWriteBuffer<uint> cells, ReadWriteBuffer<uint> heats, ReadWriteBuffer<int4> sources,
-    int width, uint thinMask) : IComputeShader
+    ReadOnlyBuffer<uint> traits, int width) : IComputeShader
 {
     public const int Blocked = 256;
-    private const int CellSize = 4, BlockingCells = 8, Fire = 6;
+    private const int CellSize = 4, BlockingCells = 8;
+    private const uint Thin = 64u << 24;
 
     public void Execute()
     {
-        int heat = 0, momentumX = 0, momentumY = 0, flames = 0, filled = 0;
+        int heat = 0, momentumX = 0, momentumY = 0, added = 0, filled = 0;
         for (int y = 0; y < CellSize; y++)
             for (int x = 0; x < CellSize; x++)
             {
                 int index = (ThreadIds.Y * CellSize + y) * width + ThreadIds.X * CellSize + x;
                 int shift = (index & 1) * 16;
                 int cell = (int)(cells[index >> 1] >> shift & 0xFFFF);
-                int element = cell & 15;
+                int element = (cell & 31) * TraitWords.WordsPerElement;
                 heat += (int)(heats[index >> 1] >> shift) << 16 >> 20;
-                if (element == Fire) flames++;
-                if ((thinMask >> element & 1) == 0)
+                added += (int)(traits[element + 5] >> 4 & 7);
+                if ((traits[element] & Thin) == 0)
                 {
                     filled++;
                     momentumX += cell << 21 >> 27;
-                    momentumY += cell << 16 >> 27;
+                    int speedY = cell << 16 >> 27;
+                    if (speedY != -16) momentumY += speedY; // -16 marks a settled cell
                 }
             }
         sources[ThreadIds.Y * (width / CellSize) + ThreadIds.X] =
-            new int4(heat, momentumX, momentumY, flames + (filled >= BlockingCells ? Blocked : 0));
+            new int4(heat, momentumX, momentumY, added + (filled >= BlockingCells ? Blocked : 0));
     }
 }
 
@@ -49,8 +51,8 @@ internal readonly partial struct PressureShader(
     public void Execute()
     {
         int index = ThreadIds.Y * columns + ThreadIds.X;
-        int flames = sources[index].W;
-        if (flames >= GatherShader.Blocked)
+        int added = sources[index].W;
+        if (added >= GatherShader.Blocked)
         {
             pressures[index] = 0;
             return;
@@ -59,7 +61,7 @@ internal readonly partial struct PressureShader(
         int right = ThreadIds.X + 1 < columns ? speeds[index + 1].X : 0;
         int below = ThreadIds.Y + 1 < rows ? speeds[index + columns].Y : 0;
         int outflow = right - speeds[index].X + below - speeds[index].Y;
-        int pressure = Hlsl.Clamp(pressures[index] - outflow / 2 + flames * 64, -8191, 8191);
+        int pressure = Hlsl.Clamp(pressures[index] - outflow / 2 + added * 64, -8191, 8191);
         pressures[index] = pressure - Hlsl.Sign(pressure) * ((Hlsl.Abs(pressure) >> 5) + 1);
     }
 }

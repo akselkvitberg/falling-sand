@@ -1,0 +1,109 @@
+using FallingSand.Core;
+using Raylib_cs;
+
+namespace FallingSand.Game;
+
+/// <summary>What the left mouse button does: places an element, or changes the temperature.</summary>
+public sealed record Tool(string Name, string Hint, byte Element = ElementId.Empty, int HeatChange = 0)
+{
+    /// <summary>Keyboard shortcut, if it has one.</summary>
+    public KeyboardKey Key { get; init; } = KeyboardKey.Null;
+
+    public string KeyName => Key switch
+    {
+        KeyboardKey.Null => "",
+        >= KeyboardKey.Zero and <= KeyboardKey.Nine => ((char)('0' + (Key - KeyboardKey.Zero))).ToString(),
+        _ => Key.ToString(),
+    };
+}
+
+public sealed record ToolGroup(string Name, Tool[] Tools);
+
+/// <summary>Everything that can be picked in the side panel. To show a new element in the game, add it here and to <see cref="Palette"/>.</summary>
+public static class Toolbox
+{
+    public static readonly Tool Eraser = new("Eraser", "Removes everything. The right mouse button does this too.") { Key = KeyboardKey.E };
+
+    public static readonly ToolGroup[] Groups =
+    [
+        new("Powders",
+        [
+            Of(ElementId.Sand, "Piles up, avalanches and sinks in water.", KeyboardKey.One),
+            Of(ElementId.Dust, "Falls slowly and is carried by the wind.", KeyboardKey.Five),
+            Of(ElementId.Stone, "Heavy. Drops fast through water. Melts to lava at 1000 degrees.", KeyboardKey.Four),
+            Of(ElementId.Salt, "Dissolves in water and melts ice.", KeyboardKey.S),
+        ]),
+        new("Liquids",
+        [
+            Of(ElementId.Water, "Freezes at 0 and boils at 100 degrees.", KeyboardKey.Two),
+            Of(ElementId.Brine, "Salt water. Never freezes, and leaves salt behind when it boils."),
+            Of(ElementId.Oil, "Floats on water. Burns.", KeyboardKey.Seven),
+            Of(ElementId.Lava, "Lights what burns. Turns to stone when it cools.", KeyboardKey.Eight),
+            Of(ElementId.Mercury, "Liquid metal, so heavy that stone floats on it.", KeyboardKey.M),
+        ]),
+        new("Solids",
+        [
+            Of(ElementId.Wall, "Stays put, whatever happens.", KeyboardKey.Three),
+            Of(ElementId.Wood, "Burns above 250 degrees.", KeyboardKey.Six),
+            Of(ElementId.Ice, "Cools its surroundings and melts to water.", KeyboardKey.Nine),
+        ]),
+        new("Gases",
+        [
+            Of(ElementId.Steam, "Rises, and rains down when it cools.", KeyboardKey.Zero),
+            Of(ElementId.Fire, "Hot and short-lived. Lights what it touches.", KeyboardKey.F),
+        ]),
+        new("Metals",
+        [
+            Of(ElementId.Iron, "Conducts heat. Never melts here, so it makes good pots.", KeyboardKey.I),
+            Of(ElementId.Copper, "The best conductor of heat. Melts at 1085 degrees."),
+            Of(ElementId.Lead, "Melts at 327 degrees."),
+            Of(ElementId.MoltenCopper, "Pour it into a mould. Turns solid once it lies still and cools."),
+            Of(ElementId.MoltenLead, "Pour it into a mould. Turns solid once it lies still and cools."),
+        ]),
+        new("Explosives",
+        [
+            Of(ElementId.Gunpowder, "A powder that burns off quickly and pushes hard.", KeyboardKey.G),
+            Of(ElementId.Tnt, "A solid block that goes off all at once.", KeyboardKey.T),
+            Of(ElementId.Nitroglycerin, "A liquid that explodes when it lands too hard."),
+            Of(ElementId.Fuse, "Burns slowly from end to end."),
+        ]),
+        new("Tools",
+        [
+            new Tool("Heat", "Warms up what is there.", HeatChange: 25 * Heat.UnitsPerDegree) { Key = KeyboardKey.Q },
+            new Tool("Cool", "Cools down what is there.", HeatChange: -10 * Heat.UnitsPerDegree) { Key = KeyboardKey.W },
+            Eraser,
+        ]),
+    ];
+
+    public static readonly Tool[] All = [.. Groups.SelectMany(g => g.Tools)];
+
+    private static Tool Of(byte element, string hint, KeyboardKey key = KeyboardKey.Null) =>
+        new(Materials.Get(element).Name, hint, element) { Key = key };
+}
+
+/// <summary>A line about each scenario, for the selector.</summary>
+public static class ScenarioHints
+{
+    public const string Empty = "empty";
+
+    /// <summary>All scenarios in the order they are listed.</summary>
+    public static readonly string[] Names = [.. Scenarios.Names, Empty];
+
+    public static string For(string scenario) => scenario switch
+    {
+        "storm" => "Sand and water everywhere, all of it moving.",
+        "hourglass" => "Sand runs through a narrow neck into water.",
+        "dam" => "A column of water collapses onto sand.",
+        "beach" => "Sand drops onto a quiet beach.",
+        "volcano" => "Lava runs into the sea.",
+        "forest" => "Burning oil sets wooden towers on fire.",
+        "kettle" => "Water boils over lava, under a lid of ice.",
+        "foundry" => "Molten metal runs out of iron pots.",
+        "saltworks" => "Salt dissolves on one side and is boiled out on the other.",
+        "demolition" => "Fuses burn towards TNT in a hill and a loaded cannon.",
+        Empty => "Nothing at all. Build your own.",
+        _ => "",
+    };
+
+    public static string Title(string scenario) => char.ToUpperInvariant(scenario[0]) + scenario[1..];
+}

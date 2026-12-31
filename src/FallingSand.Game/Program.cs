@@ -8,7 +8,7 @@ Options options;
 try
 {
     options = Options.Parse(args);
-    if (options.Scenario != "empty" && !Scenarios.Names.Contains(options.Scenario))
+    if (!ScenarioHints.Names.Contains(options.Scenario))
         throw new ArgumentException($"Unknown scenario '{options.Scenario}'.");
     if (!Solvers.Names.Contains(options.Solver))
         throw new ArgumentException($"Unknown solver '{options.Solver}'.");

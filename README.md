@@ -10,8 +10,9 @@ A falling sand game in C# on .NET 11, with three interchangeable solvers:
 
 All three follow the same rules and produce **identical worlds, cell for cell**. The tests enforce this.
 
-Sand, dust and stone pile up, water flows, freezes and boils, oil and wood burn, lava turns to stone in water. Every cell has a
-temperature, and heat drives a simulated wind that carries dust, steam and flames.
+Sand, dust and stone pile up, water flows, freezes and boils, oil and wood burn, lava turns to stone in water. Metals conduct heat
+and can be melted and cast, salt dissolves, and explosives blow craters. Every cell has a temperature, and heat drives a simulated
+wind that carries dust, steam and flames.
 
 ## Run
 
@@ -19,17 +20,10 @@ temperature, and heat drives a simulated wind that carries dust, steam and flame
 dotnet run --project src/FallingSand.Game -c Release
 ```
 
-| Key | |
-|---|---|
-| Left / right mouse, wheel | paint / erase, brush size |
-| 1-9, 0, F | sand, water, wall, stone, dust, wood, oil, lava, ice, steam, fire |
-| Q, W | heat or cool what is there |
-| V | show elements, heat or wind |
-| Tab | move the running world to the next solver |
-| N, R, C | next scenario, restart, clear |
-| Space, `.`, Up / Down | pause, single step, speed |
+Pick elements, scenario, view, speed and solver in the panel on the right. Point at a button for an explanation. Paint with the left
+mouse button, erase with the right one, and change the brush size with the wheel. Most buttons show their keyboard shortcut.
 
-Good starting points are the scenarios `volcano`, `forest` and `kettle`. Other settings:
+Changing the solver moves the running world over to it. Good starting points are the scenarios `volcano`, `foundry` and `demolition`. Other settings:
 
 ```powershell
 dotnet run --project src/FallingSand.Game -c Release -- --solver gpu --scenario volcano --size 1920x1024 --scale 1
@@ -71,7 +65,7 @@ var world = new ReadableSimulation(640, 384, elements: elements);
 ```
 
 Melting, boiling and burning are numbers too: see `Materials`. For new behaviour, subclass `Powder`, `Liquid`, `Gas` or `MovableElement`. To show new elements in the game, also
-add their colours to `Palette`, a key in `GameWindow`, and pass the set in `Solvers.Create`.
+add their colours to `Palette`, a line in `Toolbox`, and pass the set in `Solvers.Create`.
 
-The fast solvers know the elements listed in `Materials`, with ids below 15. An element that needs only new numbers can be added
+The fast solvers know the elements listed in `Materials`, with ids below 32 (15 is taken). An element that needs only new numbers can be added
 there and works in all solvers. New behaviour and reactions must be ported; the parity tests will tell you when the port is right.

@@ -50,9 +50,20 @@ All constants live in one table, `Materials` in `FallingSand.Core`, which every 
 | Dust | powder | 1400 | falls at speed 3 at most, carried by wind |
 | Sand | powder | 1600 | |
 | Stone | powder | 2600 | heavy: not slowed by water, sinks at up to 13; melts at 1000 |
+| Salt | powder | 1500 | dissolves in water, melts ice; never comes fully to rest |
+| Brine | liquid | 1100 | salt water; never freezes; boils at 105 to steam or salt, half of each |
+| Mercury | liquid | 13500 | stone floats on it |
 | Ice | solid | - | starts at -40 degrees; melts at 2 |
 | Wood | solid | - | burns above 250 degrees |
 | Wall | solid | - | |
+| Iron | solid | - | conducts heat well; never melts, as nothing here gets hot enough |
+| Copper | solid | 8000 molten | conducts heat best; melts at 1085, solidifies at 900 |
+| Lead | solid | 10700 molten | melts at 327, solidifies at 250 |
+| Gunpowder | powder | 1500 | explodes above 130 degrees, on average after 4 ticks |
+| TNT | solid | - | explodes above 200 degrees, at once |
+| Nitroglycerin | liquid | 1600 | explodes above 120 degrees, or when it lands at speed 12 |
+| Fuse | solid | - | like wood, but burns faster |
+| Blast | gas | 1 | what explosives turn into: 1300 degrees, becomes fire after about 16 ticks |
 
 "Lava touching water becomes stone" is not a special rule. Water takes the heat, boils, and the lava drops below 650 degrees.
 
@@ -110,6 +121,27 @@ All constants live in one table, `Materials` in `FallingSand.Core`, which every 
 - Oil and wood above their ignition point heat themselves, up to 900 degrees, and turn into fire now and then.
   That is how fire spreads: there is no "burnable" rule, only heat.
 
+- Molten metal solidifies only while it is not moving up or down. Otherwise drops would freeze in mid-air and hang there.
+
+## Contact
+
+Two rules depend on particular elements rather than on numbers. They apply when cells meet in the vertical and horizontal passes.
+
+- **Salt** above or below water turns both cells into brine, with probability 1/16 per meeting. With ice it is 1/64.
+- **Blast** gives whatever movable thing it touches full speed away from it, and sets off explosives.
+
+## Explosions
+
+There is no explosion radius. An explosion is made of three local rules:
+
+1. Each cell of explosive becomes a cell of blast, which sets off its neighbours.
+2. Blast pushes what it touches, as above.
+3. **Shock**: a powder or liquid that is blocked at speed 10 or more passes its speed on to the powder or liquid in its way.
+   One step is lost with probability 1/8. The shock therefore runs through a heap, and the grains at the surface fly off.
+
+Blast also adds seven times the air pressure of a flame, so dust, smoke and steam are blown away from a distance.
+Solids (walls, wood, metals) are not broken, though wood may catch fire.
+
 ## Air
 
 The air is a coarse fluid: one air cell per 4x4 grid cells, updated every 4 ticks.
@@ -126,6 +158,8 @@ The air is a coarse fluid: one air cell per 4x4 grid cells, updated every 4 tick
 - The wind does not carry heat or its own momentum along, so there are no lasting eddies. Heat rises through its own convection rule.
 - Boiling and freezing take no extra energy, and steam takes no more room than the water it came from.
 - Fire needs no oxygen.
+- A heavier powder sinks through a lighter one, even when both are at rest. Stone placed on sand ends up at the bottom.
+- Brine is heavier than water and stays below it, so salt at the bottom of a deep pool stops dissolving.
 
 - No true pressure field: water does not rise to equal level in a U-shaped tube.
 - Water comes to rest, so a large pool can keep single-cell steps on its surface.

@@ -11,16 +11,19 @@ There are two fast solvers. They are good at different things:
 ## Data: a cell in 16 bits, plus 16 bits of heat
 
 ```
-15    11 10     6    5      4     3       0
-[  Vy  ] [  Vx  ] [shade] settled [element]
+15    11 10     6    5    4       0
+[  Vy  ] [  Vx  ] [shade] [element]
 ```
 
+- A settled cell has no speed, so it needs no bit of its own: it is marked by `Vy` = -16, which is not a valid speed. That leaves
+  5 bits for the element.
 - Heat is a separate array. Where nothing is warmer or colder than its surroundings, the kernels skip the heat calculations.
 - `Vy` is on top so that one arithmetic shift extracts it with its sign.
-- Rules depend on **properties**, not on element ids. `Traits` turns the shared material definitions into 16-entry tables: density rank,
-  speeds, conductivity, melting point and so on. One byte shuffle looks up a property for 16 cells at once.
+- Rules depend on **properties**, not on element ids. `Traits` turns the shared material definitions into 32-entry tables: density rank,
+  speeds, conductivity, melting point and so on. Two byte shuffles look up a property for 16 cells at once.
 - Density ranks make "can A displace B" a single integer comparison.
-- The price is a limit of 15 elements. New ones that need only new numbers require no change here; new behaviour does.
+- Rare behaviour (salt, blast) sits behind one flag that is tested per vector, so that worlds without it pay almost nothing.
+- The price is a limit of 31 elements and 14 different densities. New ones that need only new numbers require no change here; new behaviour does.
 - The CPU grid has a border of boundary cells, so the inner loops never test for edges. It lives in 64-byte
   aligned native memory and is accessed through pointers, which avoids bounds checks and GC involvement.
 
@@ -69,7 +72,7 @@ discarded. That is 1.5x redundant work in exchange for roughly a tenth of the me
 
 **4. Air.** Four small shaders (sources, pressure, speed, wind) run before every fourth tick. The tile shader reads the wind once per dispatch.
 
-**5. Properties** are packed into five words per element and copied to group-shared memory along with the tile.
+**5. Properties** are packed into six words per element and copied to group-shared memory along with the tile.
 
 **6. Batching.** Many ticks are recorded into one command list. Cells are read back only when someone asks for them.
 

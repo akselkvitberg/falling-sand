@@ -13,6 +13,7 @@ public readonly struct Roll(ushort bits)
     public bool Drag(byte rarity) => (bits >> 2 & rarity) == 0;
     public bool PhaseChange(byte rarity) => (bits & rarity) == 0;
     public bool SmallHeatLoss => (bits >> 9 & 7) == 0;
+    public bool OtherOutcome => (bits >> 8 & 1) != 0;
     public bool Wander => (bits >> 12 & 7) == 0;
     public int WanderSign => (bits >> 15) != 0 ? 1 : -1;
 
@@ -22,6 +23,9 @@ public readonly struct Roll(ushort bits)
     public bool Friction => (bits >> 6 & 1) != 0;
     public bool Settle => (bits >> 7 & 3) == 0;
     public bool Splash => (bits >> 9 & 7) == 0;
+    public bool DissolveInWater => (bits >> 10 & 15) == 0;
+    public bool DissolveInIce => (bits >> 10 & 63) == 0;
+    public int ShockLoss => (bits >> 10 & 7) == 0 ? 1 : 0;
     public bool Convection => (bits >> 13 & 1) != 0;
 
     // Diagonal meetings

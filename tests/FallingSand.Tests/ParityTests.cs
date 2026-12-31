@@ -52,6 +52,10 @@ public abstract class ScenarioParity(string scenario)
 
 public abstract class EditingParity(SolverFactory create)
 {
+    private static readonly byte[] Elements = [.. Materials.Placeable.Select(m => m.Id)];
+
+    private static byte Any(Random random) => Elements[random.Next(Elements.Length)];
+
     /// <summary>Disturbs a world that has come to rest, which is where wrongly skipped chunks would show.</summary>
     [Fact]
     public void Edits_to_a_resting_world_stay_identical()
@@ -67,7 +71,7 @@ public abstract class EditingParity(SolverFactory create)
         for (int round = 0; round < 25; round++)
         {
             int left = random.Next(width - 12), top = random.Next(height - 12);
-            byte element = (byte)random.Next(ElementId.Oil + 1);
+            byte element = (byte)Any(random);
             for (int y = top; y < top + 12; y++)
                 for (int x = left; x < left + 12; x++)
                     expected[x, y] = actual[x, y] = Materials.NewCell(element, x);
@@ -142,7 +146,7 @@ public abstract class EditingParity(SolverFactory create)
             var start = new Cell[size * size];
             foreach (ref Cell cell in start.AsSpan())
             {
-                byte element = (byte)random.Next(ElementId.Oil + 1);
+                byte element = (byte)Any(random);
                 short heat = (short)(random.Next(3) == 0 ? 0 : random.Next(Heat.Min, Heat.Max + 1));
                 cell = new Cell(element, random.Next(2), heat);
                 if (!Materials.Get(element).IsMovable) continue;
@@ -167,7 +171,7 @@ public abstract class EditingParity(SolverFactory create)
     public void Rendering_is_identical()
     {
         const int size = 128;
-        uint[] palette = Enumerable.Range(1, 32).Select(i => (uint)i * 0x01020304).ToArray();
+        uint[] palette = Enumerable.Range(1, 64).Select(i => (uint)i * 0x01020304).ToArray();
         using var expected = new ReadableSimulation(size, size);
         using ISimulation actual = create(size, size, 1);
         expected.Load(Scenarios.Create("storm", size, size));
@@ -218,6 +222,9 @@ public class BeachParity() : ScenarioParity("beach");
 public class VolcanoParity() : ScenarioParity("volcano");
 public class ForestParity() : ScenarioParity("forest");
 public class KettleParity() : ScenarioParity("kettle");
+public class FoundryParity() : ScenarioParity("foundry");
+public class SaltworksParity() : ScenarioParity("saltworks");
+public class DemolitionParity() : ScenarioParity("demolition");
 public class CpuEditingParity() : EditingParity(Cpu.Create);
 public class GpuEditingParity() : EditingParity(Gpu.Create);
 
@@ -226,12 +233,12 @@ public class PackedCellTests
     [Fact]
     public void Packing_round_trips()
     {
-        for (byte element = 0; element <= ElementId.Oil; element++)
+        foreach (byte element in Materials.Placeable.Select(m => m.Id))
             for (int shade = 0; shade < 2; shade++)
                 for (sbyte vx = -15; vx <= 15; vx++)
                     for (sbyte vy = -15; vy <= 15; vy++)
                     {
-                        var cell = new Cell(element, shade, heat: (short)(vx * 1000)) { Vx = vx, Vy = vy, Settled = vx == vy };
+                        var cell = new Cell(element, shade, heat: (short)(vx * 1000)) { Vx = vx, Vy = vy, Settled = vx == 0 && vy == 0 };
                         Assert.Equal(cell, PackedCell.Unpack(PackedCell.Pack(cell), cell.Heat));
                     }
     }

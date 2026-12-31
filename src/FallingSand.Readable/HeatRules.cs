@@ -32,8 +32,8 @@ public sealed class HeatRules(ElementSet elements)
 
     private void Change(ref Cell cell, PhaseChange change, Roll roll)
     {
-        if (!roll.PhaseChange(change.Rarity)) return;
-        cell.Element = change.Becomes;
+        if (!roll.PhaseChange(change.Rarity) || change.AtRest && cell.Vy != 0) return;
+        cell.Element = change.OrBecomes is { } other && roll.OtherOutcome ? other : change.Becomes;
         cell.Settled = false;
         cell.Heat = change.NewHeat ?? cell.Heat;
         if (elements[cell] is not MovableElement) cell.Vx = cell.Vy = 0;

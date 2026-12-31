@@ -5,51 +5,38 @@ using Raylib_cs;
 
 namespace FallingSand.Game;
 
-/// <summary>The interactive window: input, brush, drawing and the status text.</summary>
+/// <summary>The interactive window: the world on the left, and a panel with everything that can be chosen on the right.</summary>
 public sealed class GameWindow : IDisposable
 {
     private const int FramesPerSecond = 60;
+    private const int MaxTicksPerFrame = 256;
 
     /// <summary>If a solver cannot keep up, the world slows down instead of the user interface.</summary>
     private const double SimulationBudgetMs = 13;
 
-    /// <summary>What the left mouse button does: places an element, or changes the temperature.</summary>
-    private sealed record Brush(KeyboardKey Key, string KeyName, string Name, byte Element = ElementId.Empty, int HeatChange = 0);
+    private const int PanelWidth = 308, PanelHeight = 784, Margin = 10, RowHeight = 25, Gap = 3, HeadingHeight = 21;
 
-    private static readonly Brush[] Brushes =
-    [
-        new(KeyboardKey.One, "1", "sand", ElementId.Sand),
-        new(KeyboardKey.Two, "2", "water", ElementId.Water),
-        new(KeyboardKey.Three, "3", "wall", ElementId.Wall),
-        new(KeyboardKey.Four, "4", "stone", ElementId.Stone),
-        new(KeyboardKey.Five, "5", "dust", ElementId.Dust),
-        new(KeyboardKey.Six, "6", "wood", ElementId.Wood),
-        new(KeyboardKey.Seven, "7", "oil", ElementId.Oil),
-        new(KeyboardKey.Eight, "8", "lava", ElementId.Lava),
-        new(KeyboardKey.Nine, "9", "ice", ElementId.Ice),
-        new(KeyboardKey.Zero, "0", "steam", ElementId.Steam),
-        new(KeyboardKey.F, "F", "fire", ElementId.Fire),
-        new(KeyboardKey.Q, "Q", "heat", HeatChange: 25 * Heat.UnitsPerDegree),
-        new(KeyboardKey.W, "W", "cool", HeatChange: -10 * Heat.UnitsPerDegree),
-        new(KeyboardKey.E, "E", "eraser"),
-    ];
-
-    private static readonly string BrushHelp = string.Join("  ", Brushes.Select(b => $"{b.KeyName} {b.Name}"));
+    private static readonly string[] ViewNames = Enum.GetNames<View>();
+    private static readonly string[] SolverTitles = ["Readable", "CPU", "GPU"];
 
     private readonly Options _options;
     private readonly uint[] _pixels;
     private readonly Random _random = new();
     private readonly Views _views;
+    private readonly Ui _ui;
     private readonly Texture2D _texture;
+    private readonly int _worldWidth, _worldHeight;
     private ISimulation _world;
     private int _solver;
-    private int _scenario;
-    private int _brush;
+    private string _scenario;
+    private Tool _tool = Toolbox.All[0];
     private View _view;
     private int _brushRadius = 8;
     private int _ticksPerFrame;
     private bool _paused;
-    private bool _showHelp = true;
+    private bool _showStatus = true;
+    private bool _listIsOpen;
+    private bool _isPainting;
     private double _msPerTick;
     private int _ticksLastFrame;
     private Vector2 _lastMouse;
@@ -62,11 +49,14 @@ public sealed class GameWindow : IDisposable
         _views = new Views(options.Width, options.Height);
         _pixels = new uint[options.Width * options.Height];
         _solver = Array.IndexOf(Solvers.Names, options.Solver);
-        _scenario = Math.Max(0, Array.IndexOf(Scenarios.Names, options.Scenario));
+        _scenario = options.Scenario;
+        _worldWidth = options.Width * options.Scale;
+        _worldHeight = options.Height * options.Scale;
 
         Raylib.SetTraceLogLevel(TraceLogLevel.Warning);
-        Raylib.InitWindow(options.Width * options.Scale, options.Height * options.Scale, "Falling sand");
+        Raylib.InitWindow(_worldWidth + PanelWidth, Math.Max(_worldHeight, PanelHeight), "Falling sand");
         Raylib.SetTargetFPS(FramesPerSecond);
+        _ui = new Ui();
 
         Image image = Raylib.GenImageColor(options.Width, options.Height, Color.Black);
         _texture = Raylib.LoadTextureFromImage(image);
@@ -89,29 +79,32 @@ public sealed class GameWindow : IDisposable
 
     private void HandleKeys()
     {
-        for (int i = 0; i < Brushes.Length; i++)
-            if (Raylib.IsKeyPressed(Brushes[i].Key)) _brush = i;
+        foreach (Tool tool in Toolbox.All)
+            if (tool.Key != KeyboardKey.Null && Raylib.IsKeyPressed(tool.Key)) _tool = tool;
 
         if (Raylib.IsKeyPressed(KeyboardKey.Space)) _paused = !_paused;
         if (Raylib.IsKeyPressed(KeyboardKey.Period) && _paused) _world.Step();
-        if (Raylib.IsKeyPressed(KeyboardKey.H)) _showHelp = !_showHelp;
-        if (Raylib.IsKeyPressed(KeyboardKey.V)) _view = (View)(((int)_view + 1) % Enum.GetValues<View>().Length);
-        if (Raylib.IsKeyPressed(KeyboardKey.Up)) _ticksPerFrame = Math.Min(_ticksPerFrame * 2, 256);
-        if (Raylib.IsKeyPressed(KeyboardKey.Down)) _ticksPerFrame = Math.Max(_ticksPerFrame / 2, 1);
-        if (Raylib.IsKeyPressed(KeyboardKey.C)) LoadScenario("empty");
-        if (Raylib.IsKeyPressed(KeyboardKey.R)) LoadScenario(Scenarios.Names[_scenario]);
+        if (Raylib.IsKeyPressed(KeyboardKey.H)) _showStatus = !_showStatus;
+        if (Raylib.IsKeyPressed(KeyboardKey.V)) _view = (View)(((int)_view + 1) % ViewNames.Length);
+        if (Raylib.IsKeyPressed(KeyboardKey.Up)) ChangeSpeed(faster: true);
+        if (Raylib.IsKeyPressed(KeyboardKey.Down)) ChangeSpeed(faster: false);
+        if (Raylib.IsKeyPressed(KeyboardKey.C)) LoadScenario(ScenarioHints.Empty);
+        if (Raylib.IsKeyPressed(KeyboardKey.R)) LoadScenario(_scenario);
         if (Raylib.IsKeyPressed(KeyboardKey.N))
-        {
-            _scenario = (_scenario + 1) % Scenarios.Names.Length;
-            LoadScenario(Scenarios.Names[_scenario]);
-        }
+            LoadScenario(ScenarioHints.Names[(Array.IndexOf(ScenarioHints.Names, _scenario) + 1) % ScenarioHints.Names.Length]);
         if (Raylib.IsKeyPressed(KeyboardKey.Tab)) SwitchSolver((_solver + 1) % Solvers.Names.Length);
 
         _brushRadius = Math.Clamp(_brushRadius + Math.Sign(Raylib.GetMouseWheelMove()) * 2, 0, 60);
     }
 
-    private void LoadScenario(string name) =>
+    private void ChangeSpeed(bool faster) =>
+        _ticksPerFrame = Math.Clamp(faster ? _ticksPerFrame * 2 : _ticksPerFrame / 2, 1, MaxTicksPerFrame);
+
+    private void LoadScenario(string name)
+    {
+        _scenario = name;
         _world.Load(Scenarios.Create(name, _options.Width, _options.Height, _random.Next()));
+    }
 
     /// <summary>Moves the current world over to another solver, in the middle of whatever is going on.</summary>
     private void SwitchSolver(int solver)
@@ -128,23 +121,31 @@ public sealed class GameWindow : IDisposable
 
     private void HandleMouse()
     {
-        Vector2 mouse = Raylib.GetMousePosition() / _options.Scale;
+        Vector2 mouse = Raylib.GetMousePosition();
+        bool pressed = Raylib.IsMouseButtonPressed(MouseButton.Left) || Raylib.IsMouseButtonPressed(MouseButton.Right);
         bool erase = Raylib.IsMouseButtonDown(MouseButton.Right);
-        if (erase || Raylib.IsMouseButtonDown(MouseButton.Left))
+        bool down = erase || Raylib.IsMouseButtonDown(MouseButton.Left);
+
+        // A stroke must start in the world, so that clicks in the panel never paint.
+        if (pressed) _isPainting = IsInWorld(mouse) && !_listIsOpen;
+        Vector2 position = mouse / _options.Scale;
+        if (down && _isPainting)
         {
             // Fill in the path since the last frame, so that quick strokes have no gaps.
-            Brush brush = erase ? Brushes[^1] : Brushes[_brush];
-            int steps = Math.Max(1, (int)(Vector2.Distance(mouse, _lastMouse) / Math.Max(1, _brushRadius / 2f)));
-            for (int i = 1; i <= steps; i++) Paint(Vector2.Lerp(_lastMouse, mouse, (float)i / steps), brush);
+            Tool tool = erase ? Toolbox.Eraser : _tool;
+            int steps = Math.Max(1, (int)(Vector2.Distance(position, _lastMouse) / Math.Max(1, _brushRadius / 2f)));
+            for (int i = 1; i <= steps; i++) Paint(Vector2.Lerp(_lastMouse, position, (float)i / steps), tool);
         }
-        _lastMouse = mouse;
+        _lastMouse = position;
     }
 
-    private void Paint(Vector2 centre, Brush brush)
+    private bool IsInWorld(Vector2 mouse) => mouse.X >= 0 && mouse.X < _worldWidth && mouse.Y >= 0 && mouse.Y < _worldHeight;
+
+    private void Paint(Vector2 centre, Tool tool)
     {
         // Loose material goes into free cells only; solids and the eraser cover everything.
         // It is scattered, except when it is hot: thinly spread lava would freeze at once.
-        Core.Material material = Materials.Get(brush.Element);
+        Core.Material material = Materials.Get(tool.Element);
         bool isLoose = material.IsMovable, isScattered = isLoose && material.InitialHeat <= 0;
         int cx = (int)centre.X, cy = (int)centre.Y;
         for (int y = Math.Max(0, cy - _brushRadius); y <= Math.Min(_world.Height - 1, cy + _brushRadius); y++)
@@ -152,15 +153,15 @@ public sealed class GameWindow : IDisposable
             {
                 int dx = x - cx, dy = y - cy;
                 if (dx * dx + dy * dy > _brushRadius * _brushRadius) continue;
-                if (brush.HeatChange != 0)
+                if (tool.HeatChange != 0)
                 {
                     Cell cell = _world[x, y];
-                    cell.Heat = (short)Math.Clamp(cell.Heat + brush.HeatChange, Heat.Min, Heat.Max);
+                    cell.Heat = (short)Math.Clamp(cell.Heat + tool.HeatChange, Heat.Min, Heat.Max);
                     _world[x, y] = cell;
                     continue;
                 }
                 if (isLoose && !_world[x, y].IsEmpty || isScattered && _random.Next(4) != 0) continue;
-                _world[x, y] = Materials.NewCell(brush.Element, _random.Next(2));
+                _world[x, y] = Materials.NewCell(tool.Element, _random.Next(2));
             }
     }
 
@@ -189,33 +190,107 @@ public sealed class GameWindow : IDisposable
         Raylib.UpdateTexture(_texture, _pixels);
 
         Raylib.BeginDrawing();
+        Raylib.ClearBackground(new Color(28, 31, 38, 255));
         Raylib.DrawTextureEx(_texture, Vector2.Zero, 0, _options.Scale, Color.White);
-        Raylib.DrawCircleLinesV(Raylib.GetMousePosition(), Math.Max(1, _brushRadius * _options.Scale), Color.LightGray);
 
-        Text($"{_world.Name} solver   {_msPerTick:F3} ms/tick   {_ticksLastFrame}/{_ticksPerFrame} ticks/frame   " +
-             $"{Raylib.GetFPS()} fps   brush: {Brushes[_brush].Name}{ViewText}{(_paused ? "   PAUSED" : "")}", 0);
-        if (_showHelp)
+        Vector2 mouse = Raylib.GetMousePosition();
+        if (IsInWorld(mouse))
         {
-            Text(BrushHelp, 1);
-            Text("Right mouse erase  Wheel brush size  V heat and air views  Tab solver  Up/Down speed", 2);
-            Text("N next scenario  R restart  C clear  Space pause  . step  H hide help", 3);
+            Raylib.BeginScissorMode(0, 0, _worldWidth, _worldHeight);
+            Raylib.DrawCircleLinesV(mouse, Math.Max(1, _brushRadius * _options.Scale), Color.LightGray);
+            Raylib.EndScissorMode();
         }
+
+        _ui.BeginFrame();
+        DrawPanel();
+        if (_showStatus)
+            _ui.Overlay(6, 6, $"{Raylib.GetFPS()} fps    {_msPerTick:F3} ms per tick    {_ticksLastFrame} of {_ticksPerFrame} ticks per frame" +
+                              (_paused ? "    PAUSED" : ""));
+        if (_ui.Hint != "") _ui.Overlay(6, _worldHeight - 32, _ui.Hint);
         Raylib.EndDrawing();
     }
 
-    private string ViewText => _view == View.Elements ? "" : $"   view: {_view.ToString().ToLowerInvariant()}";
-
-    private static void Text(string text, int line)
+    private void DrawPanel()
     {
-        const int size = 20;
-        int y = 8 + line * (size + 6);
-        Raylib.DrawRectangle(4, y - 3, Raylib.MeasureText(text, size) + 12, size + 6, new Color(0, 0, 0, 170));
-        Raylib.DrawText(text, 10, y, size, Color.RayWhite);
+        const int width = PanelWidth - 2 * Margin;
+        float left = _worldWidth + Margin, y = 8;
+        Rectangle Row(float x = 0, float w = width) => new(left + x, y, w, RowHeight);
+        void NextRow() => y += RowHeight + Gap;
+        void Heading(string text)
+        {
+            _ui.Heading(left, y, text);
+            y += HeadingHeight;
+        }
+
+        const float third = (width - 2 * 4) / 3f;
+        _ui.IsBlocked = _listIsOpen;
+        bool wasOpen = _listIsOpen;
+
+        Heading("Scenario");
+        Rectangle list = Row();
+        if (_ui.Button(list, ScenarioHints.Title(_scenario), "Choose another starting world.  Next: N")) _listIsOpen = true;
+        _ui.DownArrow(list);
+        NextRow();
+        if (_ui.Button(Row(0, third), "Restart", "Start this scenario again.", key: "R")) LoadScenario(_scenario);
+        if (_ui.Button(Row(third + 4, third), "Clear", "Empty the world.", key: "C")) LoadScenario(ScenarioHints.Empty);
+        if (_ui.Button(Row(2 * (third + 4), third), _paused ? "Resume" : "Pause", "Stop time. You can still paint.  Key: Space", _paused)) _paused = !_paused;
+        NextRow();
+        if (_ui.Button(Row(0, third), "Slower", "Fewer ticks per frame.  Key: Down")) ChangeSpeed(faster: false);
+        if (_ui.Button(Row(third + 4, third), "Faster", "More ticks per frame.  Key: Up")) ChangeSpeed(faster: true);
+        if (_ui.Button(Row(2 * (third + 4), third), "Step", "One tick, while paused.", key: ".") && _paused) _world.Step();
+        NextRow();
+
+        Heading("View");
+        int view = _ui.Choice(Row(), ViewNames, (int)_view, "What the picture shows.  Key: V");
+        if (view >= 0) _view = (View)view;
+        NextRow();
+
+        Heading("Solver");
+        int solver = _ui.Choice(Row(), SolverTitles, _solver, "Who does the work. The world stays the same.  Key: Tab");
+        if (solver >= 0 && solver != _solver) SwitchSolver(solver);
+        NextRow();
+
+        foreach (ToolGroup group in Toolbox.Groups)
+        {
+            Heading(group.Name);
+            const float half = (width - 4) / 2f;
+            for (int i = 0; i < group.Tools.Length; i++)
+            {
+                Tool tool = group.Tools[i];
+                uint swatch = tool.HeatChange switch
+                {
+                    > 0 => Palette.Rgb(230, 60, 40),
+                    < 0 => Palette.Rgb(70, 140, 240),
+                    _ => Palette.Colors[tool.Element * 2 + 1],
+                };
+                if (_ui.Button(Row(i % 2 * (half + 4), half), tool.Name, tool.Hint, tool == _tool, swatch, tool.KeyName)) _tool = tool;
+                if (i % 2 == 1 || i == group.Tools.Length - 1) NextRow();
+            }
+        }
+
+        _ui.IsBlocked = false;
+        if (wasOpen) DrawScenarioList(list);
+    }
+
+    private void DrawScenarioList(Rectangle below)
+    {
+        const int row = RowHeight + 1;
+        int count = ScenarioHints.Names.Length;
+        var frame = new Rectangle(below.X - 2, below.Y + below.Height + 1, below.Width + 4, count * row + 3);
+        Raylib.DrawRectangleRec(frame, Color.Black);
+        for (int i = 0; i < count; i++)
+        {
+            string name = ScenarioHints.Names[i];
+            var area = new Rectangle(below.X, frame.Y + 2 + i * row, below.Width, RowHeight);
+            if (_ui.Button(area, ScenarioHints.Title(name), ScenarioHints.For(name), name == _scenario)) LoadScenario(name);
+        }
+        if (Raylib.IsMouseButtonPressed(MouseButton.Left)) _listIsOpen = false; // Picked one, or clicked elsewhere.
     }
 
     public void Dispose()
     {
         _world.Dispose();
+        _ui.Dispose();
         Raylib.UnloadTexture(_texture);
         Raylib.CloseWindow();
     }

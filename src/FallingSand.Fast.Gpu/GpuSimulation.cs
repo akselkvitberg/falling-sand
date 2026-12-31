@@ -63,7 +63,6 @@ public sealed unsafe class GpuSimulation : ISimulation
     private readonly Plane<ushort> _cells;
     private readonly Plane<short> _heat;
     private readonly ReadOnlyBuffer<uint> _traits;
-    private readonly uint _thinMask = TraitWords.CreateThinMask();
 
     private readonly int _airColumns, _airRows;
     private readonly ReadWriteBuffer<int4> _airSources;
@@ -154,7 +153,7 @@ public sealed unsafe class GpuSimulation : ISimulation
 
     private void MoveAir(in ComputeContext context)
     {
-        context.For(_airColumns, _airRows, new GatherShader(_cells.Front, _heat.Front, _airSources, Width, _thinMask));
+        context.For(_airColumns, _airRows, new GatherShader(_cells.Front, _heat.Front, _airSources, _traits, Width));
         context.Barrier(_airSources);
         context.For(_airColumns, _airRows, new PressureShader(_airSources, _airPressures, _airSpeeds, _airColumns, _airRows));
         context.Barrier(_airPressures);

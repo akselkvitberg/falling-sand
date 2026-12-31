@@ -69,7 +69,8 @@ public class Powder(Material material) : MovableElement(material)
         }
 
         if (roll.Friction) self.Vx = Speed.Approach(self.Vx, 0);
-        if (self.Vx == 0 && roll.Settle) self.Settled = true;
+        // Salt stays awake, so that it notices when water arrives.
+        if (self.Vx == 0 && Id != ElementId.Salt && roll.Settle) self.Settled = true;
     }
 
     public override bool WantsToSlide(in Cell self, bool throughLiquid, Roll roll) =>

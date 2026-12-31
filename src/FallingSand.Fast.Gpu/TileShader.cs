@@ -36,7 +36,9 @@ internal readonly partial struct TileShader(
 
     private const int Boundary = 15;
     private const uint Movable = 1u << 24, Gas = 2u << 24, Liquid = 4u << 24, Powder = 8u << 24;
-    private const uint Heavy = 16u << 24, Light = 32u << 24, Thin = 64u << 24, Fluid = Gas | Liquid;
+    private const uint Heavy = 16u << 24, Light = 32u << 24, Thin = 64u << 24, Fluid = Gas | Liquid, Dense = Liquid | Powder;
+    private const int Water = 1, Ice = 9, Salt = 19, Brine = 20, Blast = 25;
+    private const int MaxHeat = 20800, ShockSpeed = 10, ShockScatter = 2, SettledSpeed = -16;
     private const int KeepHeat = -32768, FlameHeat = 14080, ConvectionThreshold = 32;
 
     /// <summary>Cell in the lower half of each element, heat in the upper half.</summary>
@@ -129,11 +131,16 @@ internal readonly partial struct TileShader(
     {
         int bits = (int)tile[at.Y * TileSize + at.X];
         Grain grain;
-        grain.Element = bits & 15;
-        grain.Settled = bits >> 4 & 1;
+        grain.Element = bits & 31;
         grain.Shade = bits >> 5 & 1;
         grain.Vx = bits << 21 >> 27;
         grain.Vy = bits << 16 >> 27;
+        grain.Settled = 0;
+        if (grain.Vy == SettledSpeed)
+        {
+            grain.Settled = 1;
+            grain.Vy = 0;
+        }
         grain.Heat = bits >> 16;
         grain.Traits = Trait(grain.Element, 0);
         return grain;
@@ -141,8 +148,9 @@ internal readonly partial struct TileShader(
 
     private static void Write(int2 at, Grain grain)
     {
-        tile[at.Y * TileSize + at.X] = (uint)(grain.Element | grain.Settled << 4 | grain.Shade << 5
-            | (grain.Vx & 31) << 6 | (grain.Vy & 31) << 11 | grain.Heat << 16);
+        int speedY = grain.Settled != 0 ? SettledSpeed : grain.Vy;
+        tile[at.Y * TileSize + at.X] = (uint)(grain.Element | grain.Shade << 5
+            | (grain.Vx & 31) << 6 | (speedY & 31) << 11 | grain.Heat << 16);
     }
 
     private static uint Trait(int element, int word) => traitTable[element * TraitWords.WordsPerElement + word];
@@ -239,13 +247,14 @@ internal readonly partial struct TileShader(
             if (burnHeat > 0 && self.Heat < FlameHeat) self.Heat = Hlsl.Min(self.Heat + burnHeat, FlameHeat);
             if ((noise & (int)(rarities >> 16 & 255)) == 0)
             {
-                becomes = (int)(Trait(self.Element, 2) & 15);
+                becomes = (int)(Trait(self.Element, 2) >> ((noise >> 8 & 1) != 0 ? 5 : 0) & 31);
                 newHeat = LowHalf(Trait(self.Element, 4));
             }
         }
-        else if (self.Heat <= HighHalf(limits) && (noise & (int)(rarities >> 24)) == 0)
+        else if (self.Heat <= HighHalf(limits) && (noise & (int)(rarities >> 24 & 127)) == 0
+            && ((rarities >> 31) == 0 || self.Vy == 0))
         {
-            becomes = (int)(Trait(self.Element, 2) >> 4 & 15);
+            becomes = (int)(Trait(self.Element, 2) >> 10 & 31);
             newHeat = HighHalf(Trait(self.Element, 4));
         }
 
@@ -285,6 +294,21 @@ internal readonly partial struct TileShader(
             bottom.Heat = heat;
         }
 
+        if (top.Element == Salt) Dissolve(ref top, ref bottom, noise);
+        else if (bottom.Element == Salt) Dissolve(ref bottom, ref top, noise);
+        SetOff(top, ref bottom);
+        SetOff(bottom, ref top);
+        if (IsPushedBy(bottom, top))
+        {
+            top.Vy = -15;
+            top.Settled = 0;
+        }
+        else if (IsPushedBy(top, bottom))
+        {
+            bottom.Vy = 15;
+            bottom.Settled = 0;
+        }
+
         if (CanDisplace(top, bottom))
         {
             top.Settled = 0;
@@ -304,6 +328,13 @@ internal readonly partial struct TileShader(
             {
                 if (speedAbove < -1) bottom.Vy = Hlsl.Max(speedAbove, speedBelow);
                 else if (top.Element == 0) swap = -speedBelow >= roll;
+                else if (speedBelow <= -ShockSpeed && Is(top, Dense) && Is(bottom, Dense))
+                {
+                    top.Vy = speedBelow + ShockLoss(noise);
+                    top.Vx = Hlsl.Clamp(top.Vx + sign * ShockScatter, -15, 15);
+                    top.Settled = 0;
+                    bottom.Vy = 0;
+                }
                 else
                 {
                     bottom.Vy = 0;
@@ -317,6 +348,8 @@ internal readonly partial struct TileShader(
                 else
                 {
                     top.Vy = 0;
+                    int limit = (int)(Trait(top.Element, 5) & 15);
+                    if (limit > 0 && speedAbove >= limit) top.Heat = FlameHeat;
                     if (!Is(top, Gas)) Land(ref top, ref bottom, speedAbove, noise, sign);
                 }
             }
@@ -345,8 +378,28 @@ internal readonly partial struct TileShader(
             return;
         }
         if (isPowder && (noise >> 6 & 1) != 0) self.Vx = Approach(self.Vx, 0);
-        if (self.Vx == 0 && (noise >> 7 & 3) == 0) self.Settled = 1;
+        if (self.Vx == 0 && self.Element != Salt && (noise >> 7 & 3) == 0) self.Settled = 1;
     }
+
+    private static int ShockLoss(int noise) => (noise >> 10 & 7) == 0 ? 1 : 0;
+
+    private static void Dissolve(ref Grain salt, ref Grain water, int noise)
+    {
+        bool dissolves = water.Element == Water ? (noise >> 10 & 15) == 0 : water.Element == Ice && (noise >> 10 & 63) == 0;
+        if (!dissolves) return;
+        salt.Element = water.Element = Brine;
+        salt.Settled = water.Settled = 0;
+        salt.Traits = water.Traits = Trait(Brine, 0);
+    }
+
+    /// <summary>Explosives next to a blast become hot enough to explode.</summary>
+    private static void SetOff(Grain blast, ref Grain other)
+    {
+        if (blast.Element == Blast && (Trait(other.Element, 2) & 31) == Blast) other.Heat = MaxHeat;
+    }
+
+    private static bool IsPushedBy(Grain blast, Grain other) =>
+        blast.Element == Blast && other.Element != Blast && Is(other, Movable);
 
     private void Diagonal(int2 world, int2 local, uint tick)
     {
@@ -390,11 +443,25 @@ internal readonly partial struct TileShader(
         if (local.X + 1 >= TileSize) return;
         int2 localRight = local + new int2(1, 0);
         Grain left = Read(local), right = Read(localRight);
-        if (left.Vx == 0 && right.Vx == 0 && left.Heat == 0 && right.Heat == 0) return;
+        if (left.Vx == 0 && right.Vx == 0 && left.Heat == 0 && right.Heat == 0
+            && left.Element != Blast && right.Element != Blast) return;
 
         int flow = HeatFlow(left, right);
         left.Heat -= flow;
         right.Heat += flow;
+
+        SetOff(left, ref right);
+        SetOff(right, ref left);
+        if (IsPushedBy(left, right))
+        {
+            right.Vx = 15;
+            right.Settled = 0;
+        }
+        else if (IsPushedBy(right, left))
+        {
+            left.Vx = -15;
+            left.Settled = 0;
+        }
 
         bool swap = false;
         if (left.Element == right.Element && Is(left, Fluid))
@@ -424,6 +491,7 @@ internal readonly partial struct TileShader(
                 if (samePowder && rightSpeed <= -3) left.Settled = 0;
                 right.Vx = Is(right, Fluid) ? -rightSpeed : 0;
             }
+            if (Is(left, Dense) && Is(right, Dense)) PassShockOn(ref left, ref right, leftSpeed, rightSpeed, Noise(world, tick, pass));
         }
 
         if (swap)
@@ -435,6 +503,23 @@ internal readonly partial struct TileShader(
         {
             Write(local, left);
             Write(localRight, right);
+        }
+    }
+
+    private static void PassShockOn(ref Grain left, ref Grain right, int leftSpeed, int rightSpeed, int noise)
+    {
+        bool toRight = leftSpeed >= ShockSpeed, toLeft = rightSpeed <= -ShockSpeed;
+        if (toRight)
+        {
+            right.Vx = Hlsl.Max(rightSpeed, leftSpeed - ShockLoss(noise));
+            right.Settled = 0;
+            if (!toLeft) left.Vx = 0;
+        }
+        if (toLeft)
+        {
+            left.Vx = Hlsl.Min(leftSpeed, rightSpeed + ShockLoss(noise));
+            left.Settled = 0;
+            if (!toRight) right.Vx = 0;
         }
     }
 
