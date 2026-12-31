@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FallingSand.Core/FallingSand.Core.csproj" />
+    <Project Path="src/FallingSand.Readable/FallingSand.Readable.csproj" />
+    <Project Path="src/FallingSand.Fast/FallingSand.Fast.csproj" />
+    <Project Path="src/FallingSand.Fast.Gpu/FallingSand.Fast.Gpu.csproj" />
+    <Project Path="src/FallingSand.Game/FallingSand.Game.csproj" />
+    <Project Path="src/FallingSand.Benchmarks/FallingSand.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FallingSand.Tests/FallingSand.Tests.csproj" />
+  </Folder>
+</Solution>

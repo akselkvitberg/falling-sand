@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="../FallingSand.Core/FallingSand.Core.csproj" />
+  </ItemGroup>
+
+</Project>

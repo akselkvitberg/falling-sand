@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/FallingSand.Core/FallingSand.Core.csproj" />
+    <ProjectReference Include="../../src/FallingSand.Readable/FallingSand.Readable.csproj" />
+    <ProjectReference Include="../../src/FallingSand.Fast/FallingSand.Fast.csproj" />
+    <ProjectReference Include="../../src/FallingSand.Fast.Gpu/FallingSand.Fast.Gpu.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+  </ItemGroup>
+
+</Project>
+

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../FallingSand.Core/FallingSand.Core.csproj" />
+    <ProjectReference Include="../FallingSand.Readable/FallingSand.Readable.csproj" />
+    <ProjectReference Include="../FallingSand.Fast/FallingSand.Fast.csproj" />
+    <ProjectReference Include="../FallingSand.Fast.Gpu/FallingSand.Fast.Gpu.csproj" />
+  </ItemGroup>
+
+</Project>
+
