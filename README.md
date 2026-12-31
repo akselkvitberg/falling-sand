@@ -11,7 +11,7 @@ A falling sand game in C# on .NET 11, with three interchangeable solvers:
 All three follow the same rules and produce **identical worlds, cell for cell**. The tests enforce this.
 
 Sand, dust and stone pile up, water flows, freezes and boils, oil and wood burn, lava turns to stone in water. Metals conduct heat
-and can be melted and cast, salt dissolves, and explosives blow craters. Every cell has a temperature, and heat drives a simulated
+and can be melted and cast, salt dissolves, and explosives blow craters and break walls. Every cell has a temperature, and heat drives a simulated
 wind that carries dust, steam and flames.
 
 ## Run

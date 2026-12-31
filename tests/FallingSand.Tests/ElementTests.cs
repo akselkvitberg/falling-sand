@@ -139,3 +139,86 @@ public class ExplosionTests : WorldTests
         Assert.InRange(Count(world, ElementId.Fuse), 0, 30);
     }
 }
+
+public class BreakingTests : WorldTests
+{
+    /// <summary>A block of TNT goes off against the middle of a thick plate of something solid.</summary>
+    private static ISimulation Bombard(byte solid)
+    {
+        var world = Create();
+        Fill(world, solid, 0, 100, Size, 28);
+        Fill(world, ElementId.Tnt, 50, 88, 28, 12);
+        world[60, 90] = new Cell(ElementId.Tnt, heat: Heat.Max);
+        world.Step(100);
+        return world;
+    }
+
+    [Fact]
+    public void Blasts_break_walls_into_rubble()
+    {
+        using var world = Bombard(ElementId.Wall);
+        Assert.InRange(Count(world, ElementId.Rubble), 60, 1200);
+        Assert.Equal(Size * 28, Count(world, ElementId.Wall) + Count(world, ElementId.Rubble));
+        world.Step(1500);
+        int left = Count(world, ElementId.Wall);
+        world.Step(500);
+        Assert.Equal(left, Count(world, ElementId.Wall));
+    }
+
+    [Fact]
+    public void Wood_breaks_more_easily_than_wall()
+    {
+        using ISimulation wood = Bombard(ElementId.Wood), wall = Bombard(ElementId.Wall);
+        Assert.True(Count(wood, ElementId.Wood) < Count(wall, ElementId.Wall));
+        Assert.True(Count(wood, ElementId.Splinters) > 0);
+    }
+
+    [Fact]
+    public void Iron_withstands_blasts()
+    {
+        using var world = Bombard(ElementId.Iron);
+        Assert.Equal(Size * 28, Count(world, ElementId.Iron));
+    }
+
+    [Theory]
+    [InlineData(ElementId.Rubble), InlineData(ElementId.Stone), InlineData(ElementId.Sand)]
+    public void Falling_alone_breaks_nothing(byte element)
+    {
+        using var world = Create();
+        Fill(world, ElementId.Wall, 0, 120, Size, 8);
+        Fill(world, element, 40, 0, 40, 20);
+        world.Step(1000);
+        Assert.Equal(Size * 8, Count(world, ElementId.Wall));
+    }
+
+    [Fact]
+    public void Rubble_stays_on_top_of_sand()
+    {
+        using var world = Create();
+        Fill(world, ElementId.Sand, 0, 100, Size, 28);
+        Fill(world, ElementId.Rubble, 50, 60, 20, 10);
+        world.Step(1500);
+        Assert.All(Find(world, ElementId.Rubble), p => Assert.True(p.Y < 102));
+    }
+
+    [Fact]
+    public void Splinters_float()
+    {
+        using var world = Create();
+        Fill(world, ElementId.Water, 0, 100, Size, 28);
+        Fill(world, ElementId.Splinters, 50, 110, 10, 6);
+        world.Step(1500);
+        Assert.Equal(60, Count(world, ElementId.Splinters));
+        Assert.All(Find(world, ElementId.Splinters), p => Assert.True(p.Y < 102));
+    }
+
+    [Fact]
+    public void Splinters_burn()
+    {
+        using var world = Create();
+        for (int x = 40; x < 80; x++)
+            for (int y = 118; y < 128; y++) world[x, y] = new Cell(ElementId.Splinters, heat: Heat.FromCelsius(300));
+        world.Step(2000);
+        Assert.InRange(Count(world, ElementId.Splinters), 0, 20);
+    }
+}

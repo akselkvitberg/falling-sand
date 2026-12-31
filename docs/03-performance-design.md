@@ -22,7 +22,7 @@ There are two fast solvers. They are good at different things:
 - Rules depend on **properties**, not on element ids. `Traits` turns the shared material definitions into 32-entry tables: density rank,
   speeds, conductivity, melting point and so on. Two byte shuffles look up a property for 16 cells at once.
 - Density ranks make "can A displace B" a single integer comparison.
-- Rare behaviour (salt, blast) sits behind one flag that is tested per vector, so that worlds without it pay almost nothing.
+- Rare behaviour (salt, blast, debris) sits behind one flag that is tested per vector, so that worlds without it pay almost nothing.
 - The price is a limit of 31 elements and 14 different densities. New ones that need only new numbers require no change here; new behaviour does.
 - The CPU grid has a border of boundary cells, so the inner loops never test for edges. It lives in 64-byte
   aligned native memory and is accessed through pointers, which avoids bounds checks and GC involvement.

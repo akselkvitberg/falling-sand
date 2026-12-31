@@ -47,6 +47,11 @@ The same scenarios at 2048x2048, as the rules grew. Only sand, water and walls t
 | 3. Metals, salt, explosives | 288 | 21.9 | 3.16 | 1.56 | 0.341 | 0.556 |
 
 Step 3 costs 15 to 35%. A likely reason on the CPU is that 32 elements need two shuffles per property where 16 needed one. This was not profiled.
+
+Breakable walls and wood came after these measurements. In alternating runs on one fixed core at 1024x1024, storm went from 5.21 to 5.42 ms on
+the CPU solver (+4%). On the GPU, single runs at 2048x2048 differed by 0 to 6%, which is within the noise.
+The figures for demolition in the tables are from before it got a house to blow up.
+
 ## Frame time
 
 Measured with version 2, so expect somewhat more now. Four ticks plus copying the picture out, median and 95th percentile. A 60 fps frame lasts 16.7 ms, and drawing comes on top.
@@ -74,7 +79,7 @@ Both fast solvers match the readable solver in every field of every cell, and in
 1200 ticks, plus random edits, random mixtures of all elements at random temperatures, resting pillars and fading wind. To check the tests themselves,
 bugs were introduced on purpose: letting warm chunks sleep, leaving heat behind when a grain slides, running past a move of the air
 (CPU and GPU), stopping the wind too early, a GPU rim that is too thin, blasts that do not push sideways, metal that
-solidifies in mid-air, and counting settled grains as moving air. All are detected.
+solidifies in mid-air, counting settled grains as moving air, and three mistakes in how blasts and debris break things (CPU and GPU). All are detected.
 
 ## Where more speed could come from
 

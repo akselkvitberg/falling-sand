@@ -54,9 +54,11 @@ All constants live in one table, `Materials` in `FallingSand.Core`, which every 
 | Brine | liquid | 1100 | salt water; never freezes; boils at 105 to steam or salt, half of each |
 | Mercury | liquid | 13500 | stone floats on it |
 | Ice | solid | - | starts at -40 degrees; melts at 2 |
-| Wood | solid | - | burns above 250 degrees |
-| Wall | solid | - | |
-| Iron | solid | - | conducts heat well; never melts, as nothing here gets hot enough |
+| Wood | solid | - | burns above 250 degrees; blasts break it into splinters |
+| Wall | solid | - | blasts break it into rubble |
+| Rubble | powder | 1600 | lies on sand, sinks in water; falls at speed 9 at most |
+| Splinters | powder | 600 | float on everything; burn like wood |
+| Iron | solid | - | conducts heat well; never melts, as nothing here gets hot enough; withstands blasts |
 | Copper | solid | 8000 molten | conducts heat best; melts at 1085, solidifies at 900 |
 | Lead | solid | 10700 molten | melts at 327, solidifies at 250 |
 | Gunpowder | powder | 1500 | explodes above 130 degrees, on average after 4 ticks |
@@ -125,22 +127,26 @@ All constants live in one table, `Materials` in `FallingSand.Core`, which every 
 
 ## Contact
 
-Two rules depend on particular elements rather than on numbers. They apply when cells meet in the vertical and horizontal passes.
+These rules are about particular elements. They apply when cells meet in the vertical and horizontal passes.
 
 - **Salt** above or below water turns both cells into brine, with probability 1/16 per meeting. With ice it is 1/64.
 - **Blast** gives whatever movable thing it touches full speed away from it, and sets off explosives.
+- **Breaking**: a wall cell that blast touches becomes rubble with probability 3/4 per meeting, and wood becomes splinters with probability 15/16.
+  Rubble and splinters that hit a wall or wood at speed 10 or more break it in the same way. They stop, and the new piece flies on, one step slower.
+  Rubble and splinters fall at less than speed 10, so only an explosion can make them break anything. Sand and stone never do.
 
 ## Explosions
 
-There is no explosion radius. An explosion is made of three local rules:
+There is no explosion radius. An explosion is made of four local rules:
 
 1. Each cell of explosive becomes a cell of blast, which sets off its neighbours.
 2. Blast pushes what it touches, as above.
 3. **Shock**: a powder or liquid that is blocked at speed 10 or more passes its speed on to the powder or liquid in its way.
    One step is lost with probability 1/8. The shock therefore runs through a heap, and the grains at the surface fly off.
+4. **Breaking**, as above. A thrown piece can go through at most six cells, as it slows down from 15 to below 10.
 
 Blast also adds seven times the air pressure of a flame, so dust, smoke and steam are blown away from a distance.
-Solids (walls, wood, metals) are not broken, though wood may catch fire.
+Metals, ice, fuses and the edge of the world do not break. Whatever is cut off from its support stays where it is, because solids never fall.
 
 ## Air
 

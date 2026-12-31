@@ -298,6 +298,16 @@ internal readonly partial struct TileShader(
         else if (bottom.Element == Salt) Dissolve(ref bottom, ref top, noise);
         SetOff(top, ref bottom);
         SetOff(bottom, ref top);
+        if (Hits(top, top.Vy) && TryBreak(ref bottom, noise))
+        {
+            bottom.Vy = top.Vy - 1;
+            top.Vy = 0;
+        }
+        if (Hits(bottom, -bottom.Vy) && TryBreak(ref top, noise))
+        {
+            top.Vy = bottom.Vy + 1;
+            bottom.Vy = 0;
+        }
         if (IsPushedBy(bottom, top))
         {
             top.Vy = -15;
@@ -398,6 +408,19 @@ internal readonly partial struct TileShader(
         if (blast.Element == Blast && (Trait(other.Element, 2) & 31) == Blast) other.Heat = MaxHeat;
     }
 
+    /// <summary>Whether a grain can break what it touches: blast always, debris if it is thrown that way.</summary>
+    private static bool Hits(Grain grain, int speedTowards) =>
+        grain.Element == Blast || (speedTowards >= ShockSpeed && (Trait(grain.Element, 5) >> 17 & 1) != 0);
+
+    private static bool TryBreak(ref Grain solid, int noise)
+    {
+        uint word = Trait(solid.Element, 5);
+        if ((noise >> 6 & (int)(word >> 8 & 15)) == 0) return false;
+        solid.Element = (int)(word >> 12 & 31);
+        solid.Traits = Trait(solid.Element, 0);
+        return true;
+    }
+
     private static bool IsPushedBy(Grain blast, Grain other) =>
         blast.Element == Blast && other.Element != Blast && Is(other, Movable);
 
@@ -452,6 +475,16 @@ internal readonly partial struct TileShader(
 
         SetOff(left, ref right);
         SetOff(right, ref left);
+        if (Hits(left, left.Vx) && TryBreak(ref right, Noise(world, tick, pass)))
+        {
+            right.Vx = left.Vx - 1;
+            left.Vx = 0;
+        }
+        if (Hits(right, -right.Vx) && TryBreak(ref left, Noise(world, tick, pass)))
+        {
+            left.Vx = right.Vx + 1;
+            right.Vx = 0;
+        }
         if (IsPushedBy(left, right))
         {
             right.Vx = 15;

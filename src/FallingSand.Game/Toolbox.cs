@@ -32,6 +32,8 @@ public static class Toolbox
             Of(ElementId.Dust, "Falls slowly and is carried by the wind.", KeyboardKey.Five),
             Of(ElementId.Stone, "Heavy. Drops fast through water. Melts to lava at 1000 degrees.", KeyboardKey.Four),
             Of(ElementId.Salt, "Dissolves in water and melts ice.", KeyboardKey.S),
+            Of(ElementId.Rubble, "Pieces of wall. Breaks things when a blast throws it."),
+            Of(ElementId.Splinters, "Pieces of wood. Floats and burns."),
         ]),
         new("Liquids",
         [
@@ -43,8 +45,8 @@ public static class Toolbox
         ]),
         new("Solids",
         [
-            Of(ElementId.Wall, "Stays put, whatever happens.", KeyboardKey.Three),
-            Of(ElementId.Wood, "Burns above 250 degrees.", KeyboardKey.Six),
+            Of(ElementId.Wall, "Stays put, until a blast breaks it.", KeyboardKey.Three),
+            Of(ElementId.Wood, "Burns above 250 degrees. Blasts splinter it.", KeyboardKey.Six),
             Of(ElementId.Ice, "Cools its surroundings and melts to water.", KeyboardKey.Nine),
         ]),
         new("Gases",
@@ -54,7 +56,7 @@ public static class Toolbox
         ]),
         new("Metals",
         [
-            Of(ElementId.Iron, "Conducts heat. Never melts here, so it makes good pots.", KeyboardKey.I),
+            Of(ElementId.Iron, "Conducts heat. Never melts or breaks, so it makes good pots and cannons.", KeyboardKey.I),
             Of(ElementId.Copper, "The best conductor of heat. Melts at 1085 degrees."),
             Of(ElementId.Lead, "Melts at 327 degrees."),
             Of(ElementId.MoltenCopper, "Pour it into a mould. Turns solid once it lies still and cools."),
@@ -100,7 +102,7 @@ public static class ScenarioHints
         "kettle" => "Water boils over lava, under a lid of ice.",
         "foundry" => "Molten metal runs out of iron pots.",
         "saltworks" => "Salt dissolves on one side and is boiled out on the other.",
-        "demolition" => "Fuses burn towards TNT in a hill and a loaded cannon.",
+        "demolition" => "Fuses burn towards TNT and a loaded cannon. A house stands under falling nitroglycerin.",
         Empty => "Nothing at all. Build your own.",
         _ => "",
     };

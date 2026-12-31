@@ -14,7 +14,7 @@ public sealed class GameWindow : IDisposable
     /// <summary>If a solver cannot keep up, the world slows down instead of the user interface.</summary>
     private const double SimulationBudgetMs = 13;
 
-    private const int PanelWidth = 308, PanelHeight = 784, Margin = 10, RowHeight = 25, Gap = 3, HeadingHeight = 21;
+    private const int PanelWidth = 308, PanelHeight = 812, Margin = 10, RowHeight = 25, Gap = 3, HeadingHeight = 21;
 
     private static readonly string[] ViewNames = Enum.GetNames<View>();
     private static readonly string[] SolverTitles = ["Readable", "CPU", "GPU"];

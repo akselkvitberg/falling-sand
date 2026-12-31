@@ -37,6 +37,12 @@ public static class ElementId
     /// <summary>The short-lived gas of an explosion.</summary>
     public const byte Blast = 25;
 
+    /// <summary>What walls break into.</summary>
+    public const byte Rubble = 26;
+
+    /// <summary>What wood breaks into.</summary>
+    public const byte Splinters = 27;
+
     /// <summary>Built-in ids are below this, which is what fits in the fast solvers' cells.</summary>
     public const int Limit = 32;
 }

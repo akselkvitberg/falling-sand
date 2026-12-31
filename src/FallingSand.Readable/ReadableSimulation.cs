@@ -146,8 +146,9 @@ public sealed class ReadableSimulation : ISimulation
             {
                 ref Cell left = ref At(x, y), right = ref At(x + 1, y);
                 _heat.Exchange(ref left, ref right);
-                _contact.TouchHorizontally(ref left, ref right);
-                _motion.MeetHorizontally(ref left, ref right, RollAt(row, x));
+                Roll roll = RollAt(row, x);
+                _contact.TouchHorizontally(ref left, ref right, roll);
+                _motion.MeetHorizontally(ref left, ref right, roll);
             }
         }
     }

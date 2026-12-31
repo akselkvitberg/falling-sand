@@ -23,7 +23,7 @@ public static class Traits
     public static readonly byte[] Flags = Bytes(m => (byte)(
         (m.IsMovable ? Flag.Movable : 0) | (m.Kind == Kind.Gas ? Flag.Gas : 0) | (m.Kind == Kind.Liquid ? Flag.Liquid : 0)
         | (m.Kind == Kind.Powder ? Flag.Powder : 0) | (m.IsHeavy ? Flag.Heavy : 0) | (m.IsLight ? Flag.Light : 0)
-        | (m.IsThin ? Flag.Thin : 0) | (m.Id is ElementId.Salt or ElementId.Blast ? Flag.Reactive : 0)));
+        | (m.IsThin ? Flag.Thin : 0) | (m.Id is ElementId.Salt or ElementId.Blast || m.IsDebris ? Flag.Reactive : 0)));
 
     public static readonly byte[] TerminalSpeed = Bytes(m => m.TerminalSpeed);
     public static readonly byte[] SinkSpeed = Bytes(m => m.SinkSpeed);
@@ -32,6 +32,11 @@ public static class Traits
     public static readonly byte[] Conductivity = Bytes(m => m.Conductivity);
     public static readonly byte[] IgnitionImpact = Bytes(m => m.IgnitionImpact);
     public static readonly byte[] Pressure = Bytes(m => m.Pressure);
+
+    public static readonly byte[] BreaksInto = Bytes(m => m.BreaksInto);
+    public static readonly byte[] Fragility = Bytes(m => m.Fragility);
+    public static readonly byte[] IsDebris = Bytes(m => (byte)(m.IsDebris ? 1 : 0));
+
     public static readonly byte[] BurnHeat = Bytes(m => m.BurnHeat);
     public static readonly byte[] HotBecomes = Bytes(m => m.WhenHot?.Becomes ?? 0);
     public static readonly byte[] HotOrBecomes = Bytes(m => m.WhenHot?.OrBecomes ?? m.WhenHot?.Becomes ?? 0);

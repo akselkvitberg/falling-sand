@@ -25,13 +25,14 @@ internal static unsafe class Kernels
     public const int ChunkSize = 64;
 
     /// <summary>Same as in the readable solver's MotionRules.</summary>
-    private const int ShockSpeed = 10, ShockScatter = 2;
+    private const int ShockSpeed = Material.ShockSpeed, ShockScatter = 2;
 
     private static readonly Table Ranks = new(Traits.Rank), Flags = new(Traits.Flags), Unstable = new(Traits.Unstable);
     private static readonly Table TerminalSpeeds = new(Traits.TerminalSpeed), DragRarities = new(Traits.DragRarity);
     private static readonly Table SinkSpeeds = new(Traits.SinkSpeed), SlideSpeeds = new(Traits.SlideSpeed);
     private static readonly Table Conductivities = new(Traits.Conductivity), BurnHeats = new(Traits.BurnHeat);
     private static readonly Table IgnitionImpacts = new(Traits.IgnitionImpact);
+    private static readonly Table BreaksInto = new(Traits.BreaksInto), Fragilities = new(Traits.Fragility), Debris = new(Traits.IsDebris);
     private static readonly Table HotBecomes = new(Traits.HotBecomes), HotOrBecomes = new(Traits.HotOrBecomes);
     private static readonly Table HotRarities = new(Traits.HotRarity);
     private static readonly Table ColdBecomes = new(Traits.ColdBecomes), ColdRarities = new(Traits.ColdRarity);
@@ -225,7 +226,7 @@ internal static unsafe class Kernels
 
             V damped = sinks | rests & topIsPowder & HasBit(noise, 1 << 6);
             V newTopVx = ConditionalSelect(impacts | shocks, scattered, ConditionalSelect(damped, Approach(topVx, V.Zero), topVx));
-            V settles = rests & IsZero(newTopVx) & IsZero(noise & N(3 << 7)) & ~HasBit(topFlags, (int)Flag.Reactive);
+            V settles = rests & IsZero(newTopVx) & IsZero(noise & N(3 << 7)) & ~Same(topElement, N(ElementId.Salt));
 
             V newTopVy = ConditionalSelect(sinks, Min(topVy, Lookup(SinkSpeeds, topIds)), topVy);
             newTopVy = ConditionalSelect(follows, Min(topVy, bottomVy), newTopVy);
@@ -281,11 +282,51 @@ internal static unsafe class Kernels
         V topBlasts = Same(topElement, N(ElementId.Blast)), bottomBlasts = Same(bottomElement, N(ElementId.Blast));
         SetOff(topElement, bottomElement, topBlasts, bottomBlasts, ref topHeat, ref bottomHeat);
 
-        V pushesUp = bottomBlasts & ~topBlasts & HasBit(topFlags, Movable);
-        V pushesDown = topBlasts & ~bottomBlasts & HasBit(bottomFlags, Movable);
+        Ids topIds = new(topElement), bottomIds = new(bottomElement);
+        V topVy = Vy(top), bottomVy = Vy(bottom);
+        V bottomBreaks = Hits(topBlasts, topIds, topVy) & Breaks(bottomIds, noise);
+        V topBreaks = Hits(bottomBlasts, bottomIds, -bottomVy) & Breaks(topIds, noise);
+        top = ConditionalSelect(topBreaks, WithVy(top & others | Lookup(BreaksInto, topIds), bottomVy + V.One), top);
+        bottom = ConditionalSelect(bottomBreaks, WithVy(bottom & others | Lookup(BreaksInto, bottomIds), topVy - V.One), bottom);
+        top = ConditionalSelect(bottomBreaks, WithVy(top, V.Zero), top);
+        bottom = ConditionalSelect(topBreaks, WithVy(bottom, V.Zero), bottom);
+
+        V pushesUp = bottomBlasts & ~topBlasts & (HasBit(topFlags, Movable) | topBreaks);
+        V pushesDown = topBlasts & ~bottomBlasts & (HasBit(bottomFlags, Movable) | bottomBreaks);
         top = ConditionalSelect(pushesUp, WithVy(top, N(-Cell.MaxSpeed)), top);
         bottom = ConditionalSelect(pushesDown, WithVy(bottom, N(Cell.MaxSpeed)), bottom);
         return dissolves | pushesUp | pushesDown;
+    }
+
+    /// <summary>Lanes that can break what they touch: blast always, debris if it is thrown that way.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static V Hits(V blasts, in Ids ids, V speedTowards) =>
+        blasts | ~IsZero(Lookup(Debris, ids)) & GreaterThan(speedTowards, N(ShockSpeed - 1));
+
+    /// <summary>Lanes with something that breaks if it is hit now.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static V Breaks(in Ids ids, V noise) => ~IsZero(noise >>> 6 & Lookup(Fragilities, ids));
+
+    /// <summary>
+    /// The sideways part of ContactRules, except for <see cref="SetOff"/>. Rare, so not worth inlining.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void TouchHorizontally(ref V left, ref V right, V leftBlasts, V rightBlasts, V noise)
+    {
+        V others = N(~PackedCell.ElementMask);
+        Ids leftIds = new(Elements(left)), rightIds = new(Elements(right));
+        V leftVx = Vx(left), rightVx = Vx(right);
+        V rightBreaks = Hits(leftBlasts, leftIds, leftVx) & Breaks(rightIds, noise);
+        V leftBreaks = Hits(rightBlasts, rightIds, -rightVx) & Breaks(leftIds, noise);
+        left = ConditionalSelect(leftBreaks, WithVx(left & others | Lookup(BreaksInto, leftIds), rightVx + V.One), left);
+        right = ConditionalSelect(rightBreaks, WithVx(right & others | Lookup(BreaksInto, rightIds), leftVx - V.One), right);
+        left = ConditionalSelect(rightBreaks, WithVx(left, V.Zero), left);
+        right = ConditionalSelect(leftBreaks, WithVx(right, V.Zero), right);
+
+        V pushesRight = leftBlasts & ~rightBlasts & (HasBit(Lookup(Flags, rightIds), Movable) | rightBreaks);
+        V pushesLeft = rightBlasts & ~leftBlasts & (HasBit(Lookup(Flags, leftIds), Movable) | leftBreaks);
+        right = ConditionalSelect(pushesRight, WithVx(Unsettle(right, V.AllBitsSet), N(Cell.MaxSpeed)), right);
+        left = ConditionalSelect(pushesLeft, WithVx(Unsettle(left, V.AllBitsSet), N(-Cell.MaxSpeed)), left);
     }
 
     /// <summary>Explosives next to a blast become hot enough to explode.</summary>
@@ -295,6 +336,7 @@ internal static unsafe class Kernels
         heatA = ConditionalSelect(bBlasts & Same(Lookup(HotBecomes, new Ids(elementA)), blast), max, heatA);
         heatB = ConditionalSelect(aBlasts & Same(Lookup(HotBecomes, new Ids(elementB)), blast), max, heatB);
     }
+
     /// <summary>
     /// Sliding and pressure, in 2x2 blocks that start <paramref name="offset"/> cells to the left of
     /// the range. Sets the activity flag of chunks where a slide is possible.
@@ -403,21 +445,19 @@ internal static unsafe class Kernels
             var (left, right) = SplitPairs(row.Cells + x);
             V leftElement = Elements(left), rightElement = Elements(right);
             Ids leftIds = new(leftElement), rightIds = new(rightElement);
-            V leftBlasts = V.Zero, rightBlasts = V.Zero;
-            if (hasBlast)
-            {
-                leftBlasts = Same(leftElement, N(ElementId.Blast));
-                rightBlasts = Same(rightElement, N(ElementId.Blast));
-                V pushesRight = leftBlasts & ~rightBlasts & HasBit(Lookup(Flags, rightIds), Movable);
-                V pushesLeft = rightBlasts & ~leftBlasts & HasBit(Lookup(Flags, leftIds), Movable);
-                right = ConditionalSelect(pushesRight, WithVx(Unsettle(right, V.AllBitsSet), N(Cell.MaxSpeed)), right);
-                left = ConditionalSelect(pushesLeft, WithVx(Unsettle(left, V.AllBitsSet), N(-Cell.MaxSpeed)), left);
-            }
+            V leftBlasts = Same(leftElement, N(ElementId.Blast)), rightBlasts = Same(rightElement, N(ElementId.Blast));
 
             V swap = V.Zero;
             if (hasMotion || hasBlast)
             {
-                swap = MoveSideways(ref left, ref right, leftElement, rightElement, leftIds, rightIds, NoiseAt(rowSeed, Create((short)x) + PairColumns));
+                V noise = NoiseAt(rowSeed, Create((short)x) + PairColumns);
+                if (hasBlast || (Lookup(Debris, leftIds) | Lookup(Debris, rightIds)) != V.Zero)
+                {
+                    TouchHorizontally(ref left, ref right, leftBlasts, rightBlasts, noise);
+                    V leftNow = Elements(left), rightNow = Elements(right);
+                    swap = MoveSideways(ref left, ref right, leftNow, rightNow, new Ids(leftNow), new Ids(rightNow), noise);
+                }
+                else swap = MoveSideways(ref left, ref right, leftElement, rightElement, leftIds, rightIds, noise);
                 JoinPairs(ConditionalSelect(swap, right, left), ConditionalSelect(swap, left, right), row.Cells + x);
             }
             if (hasHeat || hasBlast)

@@ -8,7 +8,7 @@ public sealed class MotionRules(ElementSet elements)
     private const int WanderSpeed = 2;
 
     /// <summary>From this speed on, a blocked grain passes its speed on, so that explosions can throw a whole heap.</summary>
-    private const int ShockSpeed = 10;
+    private const int ShockSpeed = Material.ShockSpeed;
 
     /// <summary>Sideways speed that a grain gets when a shock passes it upward.</summary>
     private const int ShockScatter = 2;

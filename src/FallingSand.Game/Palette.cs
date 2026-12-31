@@ -43,6 +43,8 @@ public static class Palette
         Set(ElementId.Tnt, 0xB32430, 0xC02E3A);
         Set(ElementId.Nitroglycerin, 0xB9C94A, 0xC6D65A);
         Set(ElementId.Fuse, 0x7E8A4E, 0x8B975A);
+        Set(ElementId.Rubble, 0x7F7A78, 0x918B87);
+        Set(ElementId.Splinters, 0x9A6B3C, 0xAE7E4B);
         Set(ElementId.Blast, 0xFFF0B0, 0xFFFFFF);
         return colors;
     }

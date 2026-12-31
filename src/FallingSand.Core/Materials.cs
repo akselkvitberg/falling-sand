@@ -51,6 +51,21 @@ public sealed record Material(byte Id, string Name, Kind Kind)
     /// <summary>Pressure that a cell adds to the air, in units of <see cref="AirRules.PressureUnit"/>. At most 7.</summary>
     public byte Pressure { get; init; }
 
+    /// <summary>What a blast turns the cell into, if <see cref="Fragility"/> is not 0. That must be movable, and have <see cref="IsDebris"/>.</summary>
+    public byte BreaksInto { get; init; }
+
+    /// <summary>A hit breaks the cell with probability 1-1/(Fragility+1). One less than a power of two, up to 15. 0 withstands blasts.</summary>
+    public byte Fragility { get; init; }
+
+    /// <summary>
+    /// Pieces of something broken: they break what they are thrown against. Their terminal speed must be below
+    /// <see cref="ShockSpeed"/>, so that merely falling is harmless.
+    /// </summary>
+    public bool IsDebris { get; init; }
+
+    /// <summary>Only explosions make things this fast in every direction. From here on, speed is passed on to whatever is in the way.</summary>
+    public const int ShockSpeed = 10;
+
     /// <summary>Heat that a newly placed cell starts with.</summary>
     public short InitialHeat { get; init; }
 
@@ -128,8 +143,23 @@ public static class Materials
         {
             Conductivity = 16, HeatLoss = 20, BurnHeat = 128,
             WhenHot = new(Heat.FromCelsius(250), ElementId.Fire, Rarity: 127, FlameHeat),
+            BreaksInto = ElementId.Splinters, Fragility = 15,
         },
-        new(ElementId.Wall, "Wall", Kind.Solid) { Conductivity = 5, HeatLoss = 20 },
+        new(ElementId.Wall, "Wall", Kind.Solid)
+        {
+            Conductivity = 5, HeatLoss = 20, BreaksInto = ElementId.Rubble, Fragility = 3,
+        },
+        new(ElementId.Rubble, "Rubble", Kind.Powder)
+        {
+            Density = 1600, TerminalSpeed = 9, // As dense as sand, so that it stays on top of it.
+            SlideSpeed = 1, IsHeavy = true, Conductivity = 5, HeatLoss = 20, IsDebris = true,
+        },
+        new(ElementId.Splinters, "Splinters", Kind.Powder)
+        {
+            Density = 600, TerminalSpeed = 7, SlideSpeed = 1, DragRarity = 15, Conductivity = 16, HeatLoss = 20, BurnHeat = 128,
+            IsDebris = true,
+            WhenHot = new(Heat.FromCelsius(250), ElementId.Fire, Rarity: 63, FlameHeat),
+        },
 
         // Metals conduct well. Iron melts at a higher temperature than anything here reaches.
         new(ElementId.Iron, "Iron", Kind.Solid) { Conductivity = 80, HeatLoss = 10 },

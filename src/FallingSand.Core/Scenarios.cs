@@ -117,7 +117,7 @@ public static class Scenarios
                 break;
 
             // One fire lights two fuses: to TNT buried in a hill, and to an iron cannon loaded with salt.
-            // Nitroglycerin drops onto the beach on the right.
+            // Nitroglycerin drops onto a house on the right.
             case "demolition":
                 painter.Fill(ElementId.Sand, 0, height * 3 / 4, width, height / 4);
                 painter.Fill(ElementId.Sand, width / 16, height * 5 / 8, width / 4, height / 8);
@@ -135,6 +135,10 @@ public static class Scenarios
 
                 painter.Fill(ElementId.Water, width * 5 / 8, height * 3 / 4, width / 8, height / 8);
                 painter.Fill(ElementId.Nitroglycerin, width * 7 / 8, height / 16, width / 32, height / 32);
+                int house = width * 13 / 16, thick = Math.Max(3, width / 100);
+                painter.Fill(ElementId.Wall, house, height * 5 / 8, width * 5 / 32, height / 8);
+                painter.Fill(ElementId.Empty, house + thick, height * 5 / 8, width * 5 / 32 - 2 * thick, height / 8);
+                painter.Fill(ElementId.Wood, house - thick, height * 5 / 8 - thick, width * 5 / 32 + 2 * thick, thick);
                 painter.Fill(ElementId.Fire, width / 3, height / 2 - 6, 8, 6);
                 break;
 
