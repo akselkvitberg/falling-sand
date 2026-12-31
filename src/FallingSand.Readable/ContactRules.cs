@@ -2,37 +2,68 @@ using FallingSand.Core;
 
 namespace FallingSand.Readable;
 
-/// <summary>What particular elements do to each other on contact: explosions push, break and set off, and salt dissolves.</summary>
+/// <summary>
+/// What particular elements do to a neighbour: explosions push, break and set off, salt and acid dissolve,
+/// sparks jump, iron rusts and plants grow.
+/// </summary>
 public sealed class ContactRules(ElementSet elements)
 {
-    public void TouchVertically(ref Cell top, ref Cell bottom, Roll roll)
+    private const int GrowthCost = 4, DrinkSize = 8, MaxWater = 15;
+    private static readonly short AcidHeat = 60 * Heat.UnitsPerDegree;
+
+    /// <summary>First one cell acts on the other, then the reverse.</summary>
+    public void Touch(ref Cell topOrLeft, ref Cell bottomOrRight, bool isVertical, Roll roll)
     {
-        Dissolve(ref top, ref bottom, roll);
-        Dissolve(ref bottom, ref top, roll);
-        SetOff(ref top, ref bottom);
-
-        if (Hits(top, top.Vy) && TryBreak(ref bottom, roll)) (top.Vy, bottom.Vy) = (0, (sbyte)(top.Vy - 1));
-        if (Hits(bottom, -bottom.Vy) && TryBreak(ref top, roll)) (bottom.Vy, top.Vy) = (0, (sbyte)(bottom.Vy + 1));
-
-        if (IsPushedBy(bottom, top)) Push(ref top, top.Vx, -Cell.MaxSpeed);
-        else if (IsPushedBy(top, bottom)) Push(ref bottom, bottom.Vx, Cell.MaxSpeed);
+        Act(ref topOrLeft, ref bottomOrRight, isVertical, direction: 1, roll);
+        Act(ref bottomOrRight, ref topOrLeft, isVertical, direction: -1, roll);
     }
 
-    public void TouchHorizontally(ref Cell left, ref Cell right, Roll roll)
+    /// <param name="direction">Where <paramref name="other"/> is: 1 for below or right, -1 for above or left.</param>
+    private void Act(ref Cell self, ref Cell other, bool isVertical, int direction, Roll roll)
     {
-        SetOff(ref left, ref right);
+        switch (self.Element)
+        {
+            case ElementId.Blast:
+                if (elements[other].Material.IsExplosive) other.Heat = Heat.Max;
+                Break(ref self, ref other, isVertical, direction, roll);
+                if (elements[other] is MovableElement && other.Element != ElementId.Blast)
+                    Throw(ref other, isVertical, direction * Cell.MaxSpeed);
+                break;
+            case ElementId.Salt when isVertical:
+                Dissolve(ref self, ref other, roll);
+                break;
+            case ElementId.Acid:
+                Corrode(ref self, ref other, roll);
+                break;
+            case ElementId.Plant:
+                Live(ref self, ref other, isVertical, direction, roll);
+                break;
+            case ElementId.Battery:
+                if (Conducts(other) && other.Vx == 0) other.Vx = Charge.Full;
+                break;
+            default:
+                if (elements[self].Material.IsDebris && SpeedOf(self, isVertical) * direction >= Material.ShockSpeed)
+                    Break(ref self, ref other, isVertical, direction, roll);
+                if (Conducts(self) && Charge.IsLive(self.Vx)) Spark(ref other, roll);
+                if (self.Element == ElementId.Iron) Rust(ref self, other, roll);
+                break;
+        }
+    }
 
-        if (Hits(left, left.Vx) && TryBreak(ref right, roll)) (left.Vx, right.Vx) = (0, (sbyte)(left.Vx - 1));
-        if (Hits(right, -right.Vx) && TryBreak(ref left, roll)) (right.Vx, left.Vx) = (0, (sbyte)(right.Vx + 1));
-
-        if (IsPushedBy(left, right)) Push(ref right, Cell.MaxSpeed, right.Vy);
-        else if (IsPushedBy(right, left)) Push(ref left, -Cell.MaxSpeed, left.Vy);
+    /// <summary>What hits stops, and the broken piece flies on, one step slower.</summary>
+    private void Break(ref Cell self, ref Cell other, bool isVertical, int direction, Roll roll)
+    {
+        Material material = elements[other].Material;
+        if (!roll.Breaks(material.Fragility)) return;
+        int speed = SpeedOf(self, isVertical);
+        Become(ref other, material.BreaksInto);
+        Throw(ref other, isVertical, speed - direction);
+        Throw(ref self, isVertical, 0);
     }
 
     /// <summary>A grain of salt and a cell of water become two of brine. Ice works too, only slower, and melts that way.</summary>
     private static void Dissolve(ref Cell salt, ref Cell water, Roll roll)
     {
-        if (salt.Element != ElementId.Salt) return;
         if (water.Element == ElementId.Water && roll.DissolveInWater || water.Element == ElementId.Ice && roll.DissolveInIce)
         {
             salt.Element = water.Element = ElementId.Brine;
@@ -40,31 +71,77 @@ public sealed class ContactRules(ElementSet elements)
         }
     }
 
-    private void SetOff(ref Cell a, ref Cell b)
+    /// <summary>Acid eats its neighbour, gets warm and is used up in the end. Water thins it out.</summary>
+    private void Corrode(ref Cell acid, ref Cell other, Roll roll)
     {
-        if (a.Element == ElementId.Blast && elements[b].Material.IsExplosive) b.Heat = Heat.Max;
-        if (b.Element == ElementId.Blast && elements[a].Material.IsExplosive) a.Heat = Heat.Max;
+        if (other.Element is ElementId.Water or ElementId.Brine)
+        {
+            if (roll.Dilutes) acid.Element = ElementId.Water;
+            return;
+        }
+        byte rarity = elements[other].Material.AcidRarity;
+        if (rarity == 0 || !roll.Corrodes(rarity)) return;
+        Become(ref other, ElementId.Empty);
+        acid.Heat = Math.Min((short)(acid.Heat + AcidHeat), Heat.Max);
+        if (roll.AcidIsSpent) Become(ref acid, ElementId.Empty);
     }
 
-    /// <summary>Whether a cell can break what it touches: blast always, debris if it is thrown that way.</summary>
-    private bool Hits(in Cell cell, int speedTowards) =>
-        cell.Element == ElementId.Blast || speedTowards >= Material.ShockSpeed && elements[cell].Material.IsDebris;
+    private bool Conducts(in Cell cell) =>
+        elements[cell].Material.IsConductor && (cell.Element != ElementId.Switch || cell.Shade == 1);
 
-    private bool TryBreak(ref Cell solid, Roll roll)
+    private void Spark(ref Cell other, Roll roll)
     {
-        Material material = elements[solid].Material;
-        if (!roll.Breaks(material.Fragility)) return false;
-        solid.Element = material.BreaksInto;
-        return true;
+        if (Conducts(other) && other.Vx == 0) other.Vx = Charge.Full;
+        else if (elements[other].Material.IsIgnitable && roll.Ignites) other.Heat = Math.Max(other.Heat, Materials.FlameHeat);
     }
 
-    private bool IsPushedBy(in Cell blast, in Cell other) =>
-        blast.Element == ElementId.Blast && other.Element != ElementId.Blast && elements[other] is MovableElement;
-
-    private static void Push(ref Cell cell, int vx, int vy)
+    private static void Rust(ref Cell iron, in Cell other, Roll roll)
     {
-        cell.Vx = (sbyte)vx;
-        cell.Vy = (sbyte)vy;
+        if (other.Element == ElementId.Water && roll.RustsInWater
+            || other.Element is ElementId.Brine or ElementId.Salt && roll.RustsInSalt) Become(ref iron, ElementId.Rust);
+    }
+
+    /// <summary>Plants drink, pass water on to each other, mostly upward, and use it to grow into empty space.</summary>
+    private static void Live(ref Cell plant, ref Cell other, bool isVertical, int direction, Roll roll)
+    {
+        bool isUp = isVertical && direction < 0;
+        switch (other.Element)
+        {
+            case ElementId.Water when plant.Vx < DrinkSize && roll.Drinks:
+                Become(ref other, ElementId.Empty);
+                plant.Vx += DrinkSize;
+                break;
+            case ElementId.Plant:
+                bool gives = isUp ? plant.Vx > 0 && other.Vx < MaxWater : !isVertical && plant.Vx > other.Vx + 1;
+                if (!gives) break;
+                plant.Vx--;
+                other.Vx++;
+                break;
+            case ElementId.Empty when plant.Vx >= GrowthCost && roll.Grows(isUp ? (byte)31 : (byte)255):
+                other = new Cell(ElementId.Plant, roll.Shade, other.Heat);
+                plant.Vx -= GrowthCost;
+                break;
+        }
+    }
+
+    /// <summary>A spark fades and warms the metal it is in.</summary>
+    public void FadeCharge(ref Cell cell)
+    {
+        Material material = elements[cell].Material;
+        if (!material.IsConductor || cell.Vx == 0) return;
+        if (Charge.IsLive(cell.Vx)) cell.Heat = (short)Math.Min(cell.Heat + material.Resistance, Heat.Max);
+        cell.Vx--;
+    }
+
+    private static int SpeedOf(in Cell cell, bool isVertical) => isVertical ? cell.Vy : cell.Vx;
+
+    private static void Throw(ref Cell cell, bool isVertical, int speed)
+    {
+        if (isVertical) cell.Vy = (sbyte)speed;
+        else cell.Vx = (sbyte)speed;
         cell.Settled = false;
     }
+
+    /// <summary>Another element in the same place, at rest and just as warm.</summary>
+    private static void Become(ref Cell cell, byte element) => cell = new Cell(element, cell.Shade, cell.Heat);
 }

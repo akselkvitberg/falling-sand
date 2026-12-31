@@ -27,6 +27,15 @@ public readonly struct Roll(ushort bits)
     public bool DissolveInIce => (bits >> 10 & 63) == 0;
     public int ShockLoss => (bits >> 10 & 7) == 0 ? 1 : 0;
     public bool Breaks(byte fragility) => (bits >> 6 & fragility) != 0;
+    public bool Corrodes(byte rarity) => (bits >> 6 & rarity) == 0;
+    public bool AcidIsSpent => (bits & 7) == 0;
+    public bool Dilutes => (bits >> 10) == 0;
+    public bool Ignites => (bits >> 6 & 15) == 0;
+    public bool RustsInWater => (bits >> 6) == 0;
+    public bool RustsInSalt => (bits >> 6 & 63) == 0;
+    public bool Drinks => (bits >> 6 & 15) == 0;
+    public bool Grows(byte rarity) => (bits >> 6 & rarity) == 0;
+    public int Shade => bits >> 15;
     public bool Convection => (bits >> 13 & 1) != 0;
 
     // Diagonal meetings

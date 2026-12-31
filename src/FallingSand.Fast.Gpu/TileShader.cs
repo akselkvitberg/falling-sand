@@ -36,10 +36,12 @@ internal readonly partial struct TileShader(
 
     private const int Boundary = 15;
     private const uint Movable = 1u << 24, Gas = 2u << 24, Liquid = 4u << 24, Powder = 8u << 24;
-    private const uint Heavy = 16u << 24, Light = 32u << 24, Thin = 64u << 24, Fluid = Gas | Liquid, Dense = Liquid | Powder;
-    private const int Water = 1, Ice = 9, Salt = 19, Brine = 20, Blast = 25;
+    private const uint Heavy = 16u << 24, Light = 32u << 24, Thin = 64u << 24, Reactive = 128u << 24, Fluid = Gas | Liquid, Dense = Liquid | Powder;
+    private const int Water = 1, Fire = 6, Ice = 9, Switch = 15, Salt = 19, Brine = 20, Rust = 26;
+    private const int Iron = 27, Blast = 28, Acid = 29, Plant = 30, Battery = 31, FirstInitiator = Iron;
+    private const int FullCharge = 8, SpentCharge = 4, GrowthCost = 4, DrinkSize = 8, MaxWater = 15, AcidHeat = 960;
     private const int MaxHeat = 20800, ShockSpeed = 10, ShockScatter = 2, SettledSpeed = -16;
-    private const int KeepHeat = -32768, FlameHeat = 14080, ConvectionThreshold = 32;
+    private const int KeepHeat = -32768, FlameHeat = 14080, ConvectionThreshold = 32, AirCapacityShift = 4;
 
     /// <summary>Cell in the lower half of each element, heat in the upper half.</summary>
     [GroupShared(TileSize * TileSize)]
@@ -48,6 +50,10 @@ internal readonly partial struct TileShader(
     [GroupShared(TraitWords.Count)]
     private static readonly uint[] traitTable = null!;
 
+    /// <summary>Not 0 if anything in the tile can change. A tile at rest is only copied.</summary>
+    [GroupShared(1)]
+    private static readonly int[] awake = null!;
+
     public void Execute()
     {
         int2 local = ThreadIds.XY % (TileSize / 2) * 2;
@@ -55,6 +61,7 @@ internal readonly partial struct TileShader(
         int2 world = origin + local;
 
         if (GroupIds.Index < TraitWords.Count) traitTable[GroupIds.Index] = traits[GroupIds.Index];
+        if (GroupIds.Index == 0) awake[0] = 0;
         LoadRow(world, local);
         LoadRow(world + new int2(0, 1), local + new int2(0, 1));
 
@@ -64,7 +71,12 @@ internal readonly partial struct TileShader(
             wind = winds[(world.Y >> 2) * (width >> 2) + (world.X >> 2)];
         Hlsl.GroupMemoryBarrierWithGroupSync();
 
-        for (int i = 0; i < ticks; i++)
+        if (CanChange(local) || CanChange(local + new int2(1, 0)) || CanChange(local + new int2(0, 1)) || CanChange(local + new int2(1, 1)))
+            Hlsl.InterlockedOr(ref awake[0], 1);
+        Hlsl.GroupMemoryBarrierWithGroupSync();
+
+        int ticksNeeded = awake[0] != 0 ? ticks : 0;
+        for (int i = 0; i < ticksNeeded; i++)
         {
             uint tick = firstTick + (uint)i;
 
@@ -102,6 +114,22 @@ internal readonly partial struct TileShader(
             StoreRow(world, local);
             StoreRow(world + new int2(0, 1), local + new int2(0, 1));
         }
+    }
+
+    /// <summary>
+    /// False if the grain stays as it is until something else moves: it is at ambient temperature, carries no charge,
+    /// has no slow reactions, and is either solid or settled with no lighter cell below or diagonally below.
+    /// </summary>
+    private static bool CanChange(int2 at)
+    {
+        Grain self = Read(at);
+        if (self.Heat != 0 || self.Element == Battery || (Trait(self.Element, 6) >> 17 & 1) != 0) return true;
+        if (!Is(self, Movable)) return self.Vx != 0;
+        if (self.Settled == 0) return true;
+        if (at.Y + 1 >= TileSize) return false;
+        return CanDisplace(self, Read(at + new int2(0, 1)))
+            || (at.X > 0 && CanDisplace(self, Read(at + new int2(-1, 1))))
+            || (at.X + 1 < TileSize && CanDisplace(self, Read(at + new int2(1, 1))));
     }
 
     /// <summary>Loads two neighbouring cells, which share one buffer element. Outside the world is boundary.</summary>
@@ -199,11 +227,12 @@ internal readonly partial struct TileShader(
 
     private static int Approach(int speed, int target) => speed + Hlsl.Sign(target - speed);
 
-    /// <summary>Heat that flows from a to b.</summary>
-    private static int HeatFlow(Grain a, Grain b)
+    private static void ExchangeHeat(ref Grain a, ref Grain b)
     {
         int difference = a.Heat - b.Heat;
-        return Hlsl.Sign(difference) * (Hlsl.Abs(difference) * Hlsl.Min(Conductivity(a), Conductivity(b)) >> 8);
+        int flow = Hlsl.Abs(difference) * Hlsl.Min(Conductivity(a), Conductivity(b)) >> 8;
+        a.Heat -= Hlsl.Sign(difference) * (b.Element == 0 && a.Element != 0 ? flow >> AirCapacityShift : flow);
+        b.Heat += Hlsl.Sign(difference) * (a.Element == 0 && b.Element != 0 ? flow >> AirCapacityShift : flow);
     }
 
     private void Forces(int2 world, int2 local, int2 wind, uint tick)
@@ -211,7 +240,8 @@ internal readonly partial struct TileShader(
         Grain self = Read(local);
         bool active = Is(self, Movable) && self.Settled == 0;
         uint limits = Trait(self.Element, 3);
-        if (!active && self.Heat == 0 && self.Heat < LowHalf(limits) && self.Heat > HighHalf(limits)) return;
+        bool charged = !Is(self, Movable) && self.Vx != 0;
+        if (!active && !charged && self.Heat == 0 && self.Heat < LowHalf(limits) && self.Heat > HighHalf(limits)) return;
 
         int noise = Noise(world, tick, 0);
         if (self.Heat != 0)
@@ -240,6 +270,16 @@ internal readonly partial struct TileShader(
                 self.Vx = Hlsl.Clamp(self.Vx + ((noise >> 15) != 0 ? 2 : -2), -15, 15);
         }
 
+        if (charged)
+        {
+            uint word = Trait(self.Element, 6);
+            if ((word >> 16 & 1) != 0)
+            {
+                if (self.Vx > SpentCharge) self.Heat = Hlsl.Min(self.Heat + (int)(word >> 8 & 255), MaxHeat);
+                self.Vx--;
+            }
+        }
+
         int becomes = -1, newHeat = KeepHeat;
         if (self.Heat >= LowHalf(limits))
         {
@@ -263,7 +303,7 @@ internal readonly partial struct TileShader(
             self.Element = becomes;
             self.Settled = 0;
             if (newHeat != KeepHeat) self.Heat = newHeat;
-            if ((Trait(becomes, 0) & Movable) == 0)
+            if ((Trait(becomes, 0) & self.Traits & Movable) == 0)
             {
                 self.Vx = 0;
                 self.Vy = 0;
@@ -277,16 +317,14 @@ internal readonly partial struct TileShader(
         if (local.Y + 1 >= TileSize) return;
         int2 localBelow = local + new int2(0, 1);
         Grain top = Read(local), bottom = Read(localBelow);
-        if (!Is(top, Movable) && !Is(bottom, Movable) && top.Heat == 0 && bottom.Heat == 0) return;
+        if (!Is(top, Movable | Reactive) && !Is(bottom, Movable | Reactive) && top.Heat == 0 && bottom.Heat == 0) return;
 
         int noise = Noise(world, tick, pass);
         int roll = noise & 15;
         int sign = (noise >> 5 & 1) != 0 ? 1 : -1;
         bool swap = false;
 
-        int flow = HeatFlow(top, bottom);
-        top.Heat -= flow;
-        bottom.Heat += flow;
+        ExchangeHeat(ref top, ref bottom);
         if (top.Element == 0 && bottom.Element == 0 && bottom.Heat - top.Heat > ConvectionThreshold && (noise >> 13 & 1) != 0)
         {
             int heat = top.Heat;
@@ -294,30 +332,8 @@ internal readonly partial struct TileShader(
             bottom.Heat = heat;
         }
 
-        if (top.Element == Salt) Dissolve(ref top, ref bottom, noise);
-        else if (bottom.Element == Salt) Dissolve(ref bottom, ref top, noise);
-        SetOff(top, ref bottom);
-        SetOff(bottom, ref top);
-        if (Hits(top, top.Vy) && TryBreak(ref bottom, noise))
-        {
-            bottom.Vy = top.Vy - 1;
-            top.Vy = 0;
-        }
-        if (Hits(bottom, -bottom.Vy) && TryBreak(ref top, noise))
-        {
-            top.Vy = bottom.Vy + 1;
-            bottom.Vy = 0;
-        }
-        if (IsPushedBy(bottom, top))
-        {
-            top.Vy = -15;
-            top.Settled = 0;
-        }
-        else if (IsPushedBy(top, bottom))
-        {
-            bottom.Vy = 15;
-            bottom.Settled = 0;
-        }
+        if (Is(top, Reactive)) Act(ref top, ref bottom, true, 1, noise);
+        if (Is(bottom, Reactive)) Act(ref bottom, ref top, true, -1, noise);
 
         if (CanDisplace(top, bottom))
         {
@@ -388,41 +404,113 @@ internal readonly partial struct TileShader(
             return;
         }
         if (isPowder && (noise >> 6 & 1) != 0) self.Vx = Approach(self.Vx, 0);
-        if (self.Vx == 0 && self.Element != Salt && (noise >> 7 & 3) == 0) self.Settled = 1;
+        if (self.Vx == 0 && (noise >> 7 & 3) == 0) self.Settled = 1;
     }
 
     private static int ShockLoss(int noise) => (noise >> 10 & 7) == 0 ? 1 : 0;
 
-    private static void Dissolve(ref Grain salt, ref Grain water, int noise)
+    /// <summary>What one grain does to a neighbour: the readable solver's ContactRules.</summary>
+    private static void Act(ref Grain self, ref Grain other, bool isVertical, int direction, int noise)
     {
-        bool dissolves = water.Element == Water ? (noise >> 10 & 15) == 0 : water.Element == Ice && (noise >> 10 & 63) == 0;
-        if (!dissolves) return;
-        salt.Element = water.Element = Brine;
-        salt.Settled = water.Settled = 0;
-        salt.Traits = water.Traits = Trait(Brine, 0);
+        int element = self.Element;
+        uint more = Trait(other.Element, 5);
+        int hotBecomes = (int)(Trait(other.Element, 2) & 31);
+
+        int speed = isVertical ? self.Vy : self.Vx;
+        if (element == Blast || ((Trait(element, 5) >> 17 & 1) != 0 && speed * direction >= ShockSpeed))
+        {
+            if (element == Blast && hotBecomes == Blast) other.Heat = MaxHeat;
+            if ((noise >> 6 & (int)(more >> 8 & 15)) != 0)
+            {
+                Become(ref other, (int)(more >> 12 & 31));
+                Throw(ref other, isVertical, speed - direction);
+                Throw(ref self, isVertical, 0);
+            }
+            if (element == Blast && other.Element != Blast && Is(other, Movable)) Throw(ref other, isVertical, direction * 15);
+        }
+        else if (element == Salt)
+        {
+            if (!isVertical) return;
+            bool dissolves = other.Element == Water ? (noise >> 10 & 15) == 0 : other.Element == Ice && (noise >> 10 & 63) == 0;
+            if (!dissolves) return;
+            self.Element = other.Element = Brine;
+            self.Settled = other.Settled = 0;
+            self.Traits = other.Traits = Trait(Brine, 0);
+        }
+        else if (element == Acid)
+        {
+            int rarity = (int)(Trait(other.Element, 6) & 255);
+            if (other.Element == Water || other.Element == Brine)
+            {
+                if (noise >> 10 != 0) return;
+                self.Element = Water;
+                self.Traits = Trait(Water, 0);
+            }
+            else if (rarity != 0 && (noise >> 6 & rarity) == 0)
+            {
+                Become(ref other, 0);
+                self.Heat = Hlsl.Min(self.Heat + AcidHeat, MaxHeat);
+                if ((noise & 7) == 0) Become(ref self, 0);
+            }
+        }
+        else if (element == Plant) Live(ref self, ref other, isVertical, direction, noise);
+        else
+        {
+            bool isLive = self.Vx > SpentCharge && Conducts(self);
+            if ((isLive || element == Battery) && other.Vx == 0 && Conducts(other)) other.Vx = FullCharge;
+            else if (isLive && (hotBecomes == Fire || hotBecomes == Blast) && (noise >> 6 & 15) == 0)
+                other.Heat = Hlsl.Max(other.Heat, FlameHeat);
+
+            if (element != Iron) return;
+            if ((other.Element == Water && noise >> 6 == 0)
+                || ((other.Element == Brine || other.Element == Salt) && (noise >> 6 & 63) == 0)) Become(ref self, Rust);
+        }
     }
 
-    /// <summary>Explosives next to a blast become hot enough to explode.</summary>
-    private static void SetOff(Grain blast, ref Grain other)
+    /// <summary>Plants drink, pass water on to each other, mostly upward, and use it to grow into empty space.</summary>
+    private static void Live(ref Grain plant, ref Grain other, bool isVertical, int direction, int noise)
     {
-        if (blast.Element == Blast && (Trait(other.Element, 2) & 31) == Blast) other.Heat = MaxHeat;
+        bool isUp = isVertical && direction < 0;
+        if (other.Element == Water)
+        {
+            if (plant.Vx >= DrinkSize || (noise >> 6 & 15) != 0) return;
+            Become(ref other, 0);
+            plant.Vx += DrinkSize;
+        }
+        else if (other.Element == Plant)
+        {
+            bool gives = isUp ? plant.Vx > 0 && other.Vx < MaxWater : !isVertical && plant.Vx > other.Vx + 1;
+            if (!gives) return;
+            plant.Vx--;
+            other.Vx++;
+        }
+        else if (other.Element == 0 && plant.Vx >= GrowthCost && (noise >> 6 & (isUp ? 31 : 255)) == 0)
+        {
+            Become(ref other, Plant);
+            other.Shade = noise >> 15;
+            plant.Vx -= GrowthCost;
+        }
     }
 
-    /// <summary>Whether a grain can break what it touches: blast always, debris if it is thrown that way.</summary>
-    private static bool Hits(Grain grain, int speedTowards) =>
-        grain.Element == Blast || (speedTowards >= ShockSpeed && (Trait(grain.Element, 5) >> 17 & 1) != 0);
+    private static bool Conducts(Grain grain) =>
+        (Trait(grain.Element, 6) >> 16 & 1) != 0 && (grain.Element != Switch || grain.Shade != 0);
 
-    private static bool TryBreak(ref Grain solid, int noise)
+    private static void Throw(ref Grain grain, bool isVertical, int speed)
     {
-        uint word = Trait(solid.Element, 5);
-        if ((noise >> 6 & (int)(word >> 8 & 15)) == 0) return false;
-        solid.Element = (int)(word >> 12 & 31);
-        solid.Traits = Trait(solid.Element, 0);
-        return true;
+        if (isVertical) grain.Vy = speed;
+        else grain.Vx = speed;
+        grain.Settled = 0;
     }
 
-    private static bool IsPushedBy(Grain blast, Grain other) =>
-        blast.Element == Blast && other.Element != Blast && Is(other, Movable);
+    /// <summary>Another element in the same place, at rest and just as warm.</summary>
+    private static void Become(ref Grain grain, int element)
+    {
+        grain.Element = element;
+        grain.Traits = Trait(element, 0);
+        grain.Vx = 0;
+        grain.Vy = 0;
+        grain.Settled = 0;
+    }
 
     private void Diagonal(int2 world, int2 local, uint tick)
     {
@@ -467,33 +555,15 @@ internal readonly partial struct TileShader(
         int2 localRight = local + new int2(1, 0);
         Grain left = Read(local), right = Read(localRight);
         if (left.Vx == 0 && right.Vx == 0 && left.Heat == 0 && right.Heat == 0
-            && left.Element != Blast && right.Element != Blast) return;
+            && left.Element < FirstInitiator && right.Element < FirstInitiator) return;
 
-        int flow = HeatFlow(left, right);
-        left.Heat -= flow;
-        right.Heat += flow;
+        ExchangeHeat(ref left, ref right);
 
-        SetOff(left, ref right);
-        SetOff(right, ref left);
-        if (Hits(left, left.Vx) && TryBreak(ref right, Noise(world, tick, pass)))
+        if (Is(left, Reactive) || Is(right, Reactive))
         {
-            right.Vx = left.Vx - 1;
-            left.Vx = 0;
-        }
-        if (Hits(right, -right.Vx) && TryBreak(ref left, Noise(world, tick, pass)))
-        {
-            left.Vx = right.Vx + 1;
-            right.Vx = 0;
-        }
-        if (IsPushedBy(left, right))
-        {
-            right.Vx = 15;
-            right.Settled = 0;
-        }
-        else if (IsPushedBy(right, left))
-        {
-            left.Vx = -15;
-            left.Settled = 0;
+            int roll = Noise(world, tick, pass);
+            if (Is(left, Reactive)) Act(ref left, ref right, false, 1, roll);
+            if (Is(right, Reactive)) Act(ref right, ref left, false, -1, roll);
         }
 
         bool swap = false;
@@ -514,12 +584,12 @@ internal readonly partial struct TileShader(
         {
             bool samePowder = left.Element == right.Element && Is(left, Powder);
             int leftSpeed = left.Vx, rightSpeed = right.Vx;
-            if (leftSpeed > 0)
+            if (leftSpeed > 0 && Is(left, Movable))
             {
                 if (samePowder && leftSpeed >= 3) right.Settled = 0;
                 left.Vx = Is(left, Fluid) ? -leftSpeed : 0;
             }
-            if (rightSpeed < 0)
+            if (rightSpeed < 0 && Is(right, Movable))
             {
                 if (samePowder && rightSpeed <= -3) left.Settled = 0;
                 right.Vx = Is(right, Fluid) ? -rightSpeed : 0;

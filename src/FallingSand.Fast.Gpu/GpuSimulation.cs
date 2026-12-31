@@ -13,6 +13,9 @@ public sealed unsafe class GpuSimulation : ISimulation
     /// <summary>Limits the length of one command list, so that Windows never sees the GPU as hung.</summary>
     private const int MaxDispatchesPerSubmit = 32;
 
+    /// <summary>Rows that one thread turns into pixels at a time.</summary>
+    private const int RowsPerStripe = 128;
+
     private static readonly Lock ShaderLoading = new();
 
     /// <summary>One kind of cell data: its two buffers in video memory and its copy in system memory.</summary>
@@ -212,10 +215,21 @@ public sealed unsafe class GpuSimulation : ISimulation
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(pixels.Length, Width * Height);
         ArgumentOutOfRangeException.ThrowIfLessThan(palette.Length, PackedCell.PaletteSize);
-        ushort[] packed = _cells.Fetch();
-        fixed (ushort* cells = packed)
+        fixed (ushort* cells = _cells.Fetch())
+        fixed (short* heats = _heat.Fetch())
         fixed (uint* target = pixels, colors = palette)
-            PackedCell.Render(cells, target, packed.Length, colors);
+        {
+            // Lambdas cannot capture fixed locals, but plain pointer copies are fine while we stay in scope.
+            ushort* c = cells;
+            short* h = heats;
+            uint* t = target, p = colors;
+            int cellsPerStripe = Width * RowsPerStripe;
+            Parallel.For(0, (Height + RowsPerStripe - 1) / RowsPerStripe, stripe =>
+            {
+                long from = (long)stripe * cellsPerStripe;
+                PackedCell.Render(c + from, h + from, t + from, (int)Math.Min(cellsPerStripe, (long)Width * Height - from), p);
+            });
+        }
     }
 
     public void Dispose()

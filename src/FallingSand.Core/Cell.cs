@@ -17,12 +17,21 @@ public static class ElementId
     public const byte Ice = 9;
     public const byte Wood = 10;
     public const byte Oil = 11;
-    public const byte Iron = 12;
+
+    /// <summary>What walls break into.</summary>
+    public const byte Rubble = 12;
+
     public const byte Copper = 13;
     public const byte MoltenCopper = 14;
 
-    /// <summary>What lies outside the world: like wall, but it does not conduct heat.</summary>
-    public const byte Boundary = 15;
+    /// <summary>Conducts while it is closed, which its shade tells: 0 for open, 1 for closed.</summary>
+    public const byte Switch = 15;
+
+    /// <summary>
+    /// What lies outside the world. An open switch is solid, conducts neither heat nor current and withstands
+    /// everything, which is just what the edge needs. Sharing the id saves one of the 32 that fit in a cell.
+    /// </summary>
+    public const byte Boundary = Switch;
 
     public const byte Lead = 16;
     public const byte MoltenLead = 17;
@@ -34,15 +43,21 @@ public static class ElementId
     public const byte Nitroglycerin = 23;
     public const byte Fuse = 24;
 
-    /// <summary>The short-lived gas of an explosion.</summary>
-    public const byte Blast = 25;
-
-    /// <summary>What walls break into.</summary>
-    public const byte Rubble = 26;
-
     /// <summary>What wood breaks into.</summary>
-    public const byte Splinters = 27;
+    public const byte Splinters = 25;
 
+    public const byte Rust = 26;
+
+    // From here on: elements that do something to a neighbour even if both are at rest and at ambient temperature.
+    public const byte FirstInitiator = Iron;
+    public const byte Iron = 27;
+
+    /// <summary>The short-lived gas of an explosion.</summary>
+    public const byte Blast = 28;
+
+    public const byte Acid = 29;
+    public const byte Plant = 30;
+    public const byte Battery = 31;
     /// <summary>Built-in ids are below this, which is what fits in the fast solvers' cells.</summary>
     public const int Limit = 32;
 }
@@ -57,7 +72,10 @@ public record struct Cell
 
     public byte Element;
 
-    /// <summary>Horizontal velocity, -15..15. Positive is right.</summary>
+    /// <summary>
+    /// Horizontal velocity, -15..15. Positive is right. Solids do not move, so they use the field for something
+    /// else: electric charge in conductors (see <see cref="Core.Charge"/>), and stored water in plants.
+    /// </summary>
     public sbyte Vx;
 
     /// <summary>Vertical velocity, -15..15. Positive is down.</summary>
@@ -82,13 +100,25 @@ public record struct Cell
         set => _flags = (byte)(value ? _flags | SettledFlag : _flags & ~SettledFlag);
     }
 
-    /// <summary>Cosmetic colour variation, 0 or 1. It travels with the grain.</summary>
+    /// <summary>Colour variation, 0 or 1. It travels with the grain. Only cosmetic, except in switches.</summary>
     public readonly int Shade => _flags & ShadeMask;
 
     public readonly bool IsEmpty => Element == ElementId.Empty;
 
     /// <summary>Index into a palette that holds two shades per element.</summary>
     public readonly int PaletteIndex => Element * 2 + Shade;
+}
+
+/// <summary>
+/// A spark in a conductor counts down from <see cref="Full"/> to 0. While it is live it jumps to neighbours
+/// that hold no charge. The remaining ticks keep it from jumping straight back.
+/// </summary>
+public static class Charge
+{
+    public const sbyte Full = 8;
+    public const int Spent = 4;
+
+    public static bool IsLive(int charge) => charge > Spent;
 }
 
 /// <summary>Heat is stored in sixteenths of a degree above an ambient temperature of 20 degrees Celsius.</summary>
@@ -99,6 +129,12 @@ public static class Heat
 
     /// <summary>The coldest and hottest cells allowed. Differences between them must fit in 16 bits.</summary>
     public const short Min = -200 * UnitsPerDegree, Max = 1300 * UnitsPerDegree;
+
+    /// <summary>
+    /// Empty space holds this much less heat than anything else, as a power of two: when it gains 16 degrees,
+    /// what warmed it loses 1.
+    /// </summary>
+    public const int AirCapacityShift = 4;
 
     public static short FromCelsius(int degrees) =>
         (short)Math.Clamp((degrees - AmbientCelsius) * UnitsPerDegree, Min, Max);

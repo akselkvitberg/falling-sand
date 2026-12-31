@@ -3,7 +3,7 @@ namespace FallingSand.Core;
 /// <summary>Starting worlds shared by the game, the tests and the benchmarks.</summary>
 public static class Scenarios
 {
-    public static readonly string[] Names = ["storm", "hourglass", "dam", "beach", "volcano", "forest", "kettle", "foundry", "saltworks", "demolition"];
+    public static readonly string[] Names = ["storm", "hourglass", "dam", "beach", "volcano", "forest", "kettle", "foundry", "saltworks", "demolition", "circuit", "garden", "acid"];
 
     public static Cell[] Create(string name, int width, int height, int seed = 1)
     {
@@ -142,6 +142,56 @@ public static class Scenarios
                 painter.Fill(ElementId.Fire, width / 3, height / 2 - 6, 8, 6);
                 break;
 
+            // A battery drives a heating coil under a pan of water. A second, broken circuit waits for its switch
+            // to be closed; it leads to a charge of TNT and a lead wire that melts through.
+            case "circuit":
+                int wire = Math.Max(2, height / 96), ground = height * 15 / 16;
+                painter.Fill(ElementId.Sand, 0, ground, width, height / 16);
+                painter.Fill(ElementId.Battery, width / 16, height * 5 / 8, width / 16, height / 16);
+                painter.Fill(ElementId.Copper, width / 8, height * 5 / 8, width / 8, wire);
+                painter.Fill(ElementId.Iron, width / 4, height * 5 / 8, width / 4, wire);
+                painter.Fill(ElementId.Water, width / 4 + wire, height / 2, width / 4 - 2 * wire, height / 8);
+                painter.Fill(ElementId.Wall, width / 4, height * 5 / 8 - 1, width / 4, 1); // Keeps the iron from rusting.
+                painter.Fill(ElementId.Wall, width / 4, height / 2, wire, height / 8);
+                painter.Fill(ElementId.Wall, width / 2 - wire, height / 2, wire, height / 8);
+                painter.Fill(ElementId.Copper, width / 2, height * 5 / 8, width / 8, wire);
+                painter.Fill(ElementId.Switch, width * 5 / 8, height * 5 / 8 - wire, width / 32, 3 * wire, shade: 1);
+                painter.Fill(ElementId.Copper, width * 21 / 32, height * 5 / 8, width / 8, wire);
+                painter.Fill(ElementId.Copper, width * 25 / 32 - wire, height * 5 / 8, wire, ground - height * 5 / 8);
+                painter.Fill(ElementId.Tnt, width * 24 / 32, ground, width / 16, height / 32);
+                painter.Fill(ElementId.Copper, width / 16 + wire, height * 11 / 16, wire, height / 8);
+                painter.Fill(ElementId.Copper, width / 16 + wire, height * 13 / 16, width / 4, wire);
+                painter.Fill(ElementId.Switch, width * 5 / 16 + wire, height * 13 / 16 - wire, width / 32, 3 * wire, shade: 0);
+                painter.Fill(ElementId.Lead, width * 11 / 32 + wire, height * 13 / 16, width / 8, wire);
+                painter.Fill(ElementId.Oil, width * 11 / 32, ground - height / 32, width / 4, height / 32);
+                break;
+
+            // Seedlings at the water's edge, a pond in the middle, and rain.
+            case "garden":
+                painter.Fill(ElementId.Sand, 0, height * 7 / 8, width, height / 8);
+                painter.Fill(ElementId.Water, width / 4, height * 7 / 8, width / 2, height / 16);
+                for (int i = 1; i < 16; i++)
+                    painter.Fill(ElementId.Plant, width * i / 16, height * 7 / 8 - 2, 2, i % 4 == 0 ? height / 16 : 6);
+                for (int i = 0; i < 5; i++)
+                    painter.Fill(ElementId.Water, width * (2 * i + 1) / 10, height / 16 + i % 2 * height / 8, width / 20, height / 24);
+                break;
+
+            // Acid drips on one block of everything it can and cannot eat. Iron rods stand in fresh and in salt water.
+            case "acid":
+                byte[] blocks = [ElementId.Wood, ElementId.Iron, ElementId.Wall, ElementId.Copper, ElementId.Stone, ElementId.Plant];
+                painter.Fill(ElementId.Wall, 0, height * 15 / 16, width, height / 16);
+                for (int i = 0; i < blocks.Length; i++)
+                {
+                    painter.Fill(blocks[i], width * i / 6 + width / 48, height / 2, width / 8, height / 8);
+                    painter.Fill(ElementId.Acid, width * i / 6 + width / 24, height / 4, width / 12, height / 12);
+                }
+                painter.Fill(ElementId.Wall, width / 2 - 2, height * 3 / 4, 4, height * 3 / 16);
+                painter.Fill(ElementId.Water, 0, height * 13 / 16, width / 2 - 2, height / 8);
+                painter.Fill(ElementId.Brine, width / 2 + 2, height * 13 / 16, width / 2 - 2, height / 8);
+                for (int i = 0; i < 6; i++)
+                    painter.Fill(ElementId.Iron, width * (2 * i + 1) / 12, height * 12 / 16, Math.Max(3, width / 80), height * 3 / 16);
+                break;
+
             default:
                 throw new ArgumentException($"Unknown scenario '{name}'.", nameof(name));
         }
@@ -153,8 +203,8 @@ public static class Scenarios
         private readonly Random _random = new(seed);
         public Cell[] Cells { get; } = new Cell[width * height];
 
-        public void Fill(byte element, int left, int top, int w, int h) =>
-            Paint(left, top, w, h, element, static _ => true);
+        public void Fill(byte element, int left, int top, int w, int h, int? shade = null) =>
+            Paint(left, top, w, h, element, static _ => true, shade);
 
         public void Replace(byte from, byte to, int left, int top, int w, int h) =>
             Paint(left, top, w, h, to, cell => cell.Element == from);
@@ -168,12 +218,12 @@ public static class Scenarios
                 cell.Settled = cell.Element is ElementId.Sand or ElementId.Water;
         }
 
-        private void Paint(int left, int top, int w, int h, byte element, Func<Cell, bool> where)
+        private void Paint(int left, int top, int w, int h, byte element, Func<Cell, bool> where, int? shade = null)
         {
             for (int y = Math.Max(0, top); y < Math.Min(height, top + h); y++)
                 for (int x = Math.Max(0, left); x < Math.Min(width, left + w); x++)
                     if (where(Cells[y * width + x]))
-                        Cells[y * width + x] = Materials.NewCell(element, _random.Next(2));
+                        Cells[y * width + x] = Materials.NewCell(element, shade ?? _random.Next(2));
         }
     }
 }

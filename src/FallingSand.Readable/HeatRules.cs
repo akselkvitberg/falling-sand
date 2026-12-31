@@ -33,21 +33,22 @@ public sealed class HeatRules(ElementSet elements)
     private void Change(ref Cell cell, PhaseChange change, Roll roll)
     {
         if (!roll.PhaseChange(change.Rarity) || change.AtRest && cell.Vy != 0) return;
+        bool wasMovable = elements[cell] is MovableElement;
         cell.Element = change.OrBecomes is { } other && roll.OtherOutcome ? other : change.Becomes;
         cell.Settled = false;
         cell.Heat = change.NewHeat ?? cell.Heat;
-        if (elements[cell] is not MovableElement) cell.Vx = cell.Vy = 0;
+        if (!wasMovable || elements[cell] is not MovableElement) cell.Vx = cell.Vy = 0;
     }
 
-    /// <summary>Heat flows from the hotter of two neighbours to the colder. Nothing is lost.</summary>
+    /// <summary>Heat flows from the hotter of two neighbours to the colder. Air changes much, and what it touches little.</summary>
     public void Exchange(ref Cell a, ref Cell b)
     {
         int difference = a.Heat - b.Heat;
         if (difference == 0) return;
         int conductivity = Math.Min(elements[a].Material.Conductivity, elements[b].Material.Conductivity);
-        int flow = Math.Sign(difference) * (Math.Abs(difference) * conductivity >> 8);
-        a.Heat -= (short)flow;
-        b.Heat += (short)flow;
+        int flow = Math.Abs(difference) * conductivity >> 8, sign = Math.Sign(difference);
+        a.Heat -= (short)(sign * (b.IsEmpty && !a.IsEmpty ? flow >> Heat.AirCapacityShift : flow));
+        b.Heat += (short)(sign * (a.IsEmpty && !b.IsEmpty ? flow >> Heat.AirCapacityShift : flow));
     }
 
     /// <summary>Hot air trades places with cooler air above it.</summary>

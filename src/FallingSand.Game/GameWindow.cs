@@ -14,7 +14,7 @@ public sealed class GameWindow : IDisposable
     /// <summary>If a solver cannot keep up, the world slows down instead of the user interface.</summary>
     private const double SimulationBudgetMs = 13;
 
-    private const int PanelWidth = 308, PanelHeight = 812, Margin = 10, RowHeight = 25, Gap = 3, HeadingHeight = 21;
+    private const int PanelWidth = 308, PanelHeight = 828, Margin = 10, RowHeight = 23, Gap = 2, HeadingHeight = 19;
 
     private static readonly string[] ViewNames = Enum.GetNames<View>();
     private static readonly string[] SolverTitles = ["Readable", "CPU", "GPU"];
@@ -129,7 +129,8 @@ public sealed class GameWindow : IDisposable
         // A stroke must start in the world, so that clicks in the panel never paint.
         if (pressed) _isPainting = IsInWorld(mouse) && !_listIsOpen;
         Vector2 position = mouse / _options.Scale;
-        if (down && _isPainting)
+        if (pressed && _isPainting && !erase && _tool.FlipsSwitches) Switches.Flip(_world, (int)position.X, (int)position.Y, _brushRadius);
+        else if (down && _isPainting && (erase || !_tool.FlipsSwitches))
         {
             // Fill in the path since the last frame, so that quick strokes have no gaps.
             Tool tool = erase ? Toolbox.Eraser : _tool;
@@ -161,7 +162,8 @@ public sealed class GameWindow : IDisposable
                     continue;
                 }
                 if (isLoose && !_world[x, y].IsEmpty || isScattered && _random.Next(4) != 0) continue;
-                _world[x, y] = Materials.NewCell(tool.Element, _random.Next(2));
+                // New switches are closed, so that a new circuit works at once.
+                _world[x, y] = Materials.NewCell(tool.Element, tool.Element == ElementId.Switch ? 1 : _random.Next(2));
             }
     }
 

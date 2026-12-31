@@ -29,7 +29,7 @@ and does not conduct heat.
 | Field | Range | Meaning |
 |---|---|---|
 | Element | see below | |
-| Vx, Vy | -15..15 | velocity; positive is right / down |
+| Vx, Vy | -15..15 | velocity; positive is right / down. Solids never move, so metals keep their charge in `Vx`, and plants their water |
 | Settled | bool | at rest and held by static friction; implies zero velocity |
 | Shade | 0..1 | cosmetic, travels with the grain |
 | Heat | 16 bits | 1/16 degree C, relative to the surroundings at 20 degrees; travels with the grain |
@@ -46,11 +46,11 @@ All constants live in one table, `Materials` in `FallingSand.Core`, which every 
 | Fire | gas | 1 | rises at 900 degrees, lights what it touches, burns out after about 64 ticks |
 | Oil | liquid | 800 | floats on water; burns above 200 degrees |
 | Water | liquid | 1000 | freezes at 0, boils at 100 |
-| Lava | liquid | 1200 | starts at 1200 degrees, flows slowly; becomes stone below 650 |
+| Lava | liquid | 1200 | starts at 1200 degrees, flows slowly; becomes stone below 700, on average after 32 ticks |
 | Dust | powder | 1400 | falls at speed 3 at most, carried by wind |
 | Sand | powder | 1600 | |
-| Stone | powder | 2600 | heavy: not slowed by water, sinks at up to 13; melts at 1000 |
-| Salt | powder | 1500 | dissolves in water, melts ice; never comes fully to rest |
+| Stone | powder | 2600 | heavy: not slowed by water, sinks at up to 13; melts at 750 |
+| Salt | powder | 1500 | dissolves in water, melts ice |
 | Brine | liquid | 1100 | salt water; never freezes; boils at 105 to steam or salt, half of each |
 | Mercury | liquid | 13500 | stone floats on it |
 | Ice | solid | - | starts at -40 degrees; melts at 2 |
@@ -58,16 +58,21 @@ All constants live in one table, `Materials` in `FallingSand.Core`, which every 
 | Wall | solid | - | blasts break it into rubble |
 | Rubble | powder | 1600 | lies on sand, sinks in water; falls at speed 9 at most |
 | Splinters | powder | 600 | float on everything; burn like wood |
-| Iron | solid | - | conducts heat well; never melts, as nothing here gets hot enough; withstands blasts |
+| Iron | solid | - | conducts heat well; rusts; never melts, as nothing here gets hot enough; withstands blasts |
+| Rust | powder | 1600 | what iron turns into |
 | Copper | solid | 8000 molten | conducts heat best; melts at 1085, solidifies at 900 |
 | Lead | solid | 10700 molten | melts at 327, solidifies at 250 |
 | Gunpowder | powder | 1500 | explodes above 130 degrees, on average after 4 ticks |
 | TNT | solid | - | explodes above 200 degrees, at once |
 | Nitroglycerin | liquid | 1600 | explodes above 120 degrees, or when it lands at speed 12 |
 | Fuse | solid | - | like wood, but burns faster |
+| Acid | liquid | 1100 | eats most things |
+| Plant | solid | - | drinks water and grows; burns above 250 degrees |
+| Battery | solid | - | charges the metal it touches |
+| Switch | solid | - | conducts sparks when closed (shade 1); when open it behaves like the edge of the world |
 | Blast | gas | 1 | what explosives turn into: 1300 degrees, becomes fire after about 16 ticks |
 
-"Lava touching water becomes stone" is not a special rule. Water takes the heat, boils, and the lava drops below 650 degrees.
+"Lava touching water becomes stone" is not a special rule. Water takes the heat, boils, and the lava drops below 700 degrees.
 
 ## Velocity and inertia
 
@@ -116,7 +121,9 @@ All constants live in one table, `Materials` in `FallingSand.Core`, which every 
 ## Heat
 
 - Neighbours exchange heat in every vertical and horizontal pass, limited by the poorer conductor of the two. What one cell loses the other gains.
-- Every cell also loses a small share to the surroundings: quickly in open air, slowly in dense materials. Steam, fire, lava and ice are exempt.
+- **Air stores little heat**: an empty cell takes and gives only 1/16 of what any other cell would. The rest is lost, which is how
+  convection in air is approximated. Without this rule, air drains lava so fast that it turns to stone within a fraction of a second.
+- Every cell also loses a small share to the surroundings: quickly in open air, slowly in dense materials. Fire, lava and ice are exempt.
 - Hot empty space swaps heat with cooler empty space above it, which makes plumes.
 - A cell above its hot limit, or below its cold limit, changes element, for some elements with a probability per tick. Boiling is
   spread over about 8 ticks, so that water can put a fire out before it is gone.
@@ -130,10 +137,35 @@ All constants live in one table, `Materials` in `FallingSand.Core`, which every 
 These rules are about particular elements. They apply when cells meet in the vertical and horizontal passes.
 
 - **Salt** above or below water turns both cells into brine, with probability 1/16 per meeting. With ice it is 1/64.
+- **Acid** eats what it touches, with a probability per meeting: 1/32 for iron and plants, 1/64 for wood, ice, dust, salt, rust, fuses, gunpowder and TNT,
+  1/256 for sand, stone, walls, rubble, copper, lead and batteries. Each bite warms the acid by 60 degrees, and uses it up with probability 1/8.
+  Acid that touches water or brine becomes water with probability 1/64. Switches, liquids and gases are safe.
+- **Iron rusts** in water with probability 1/1024 per meeting, and in contact with brine or salt with 1/64. Rust is a powder, so it falls off or covers the iron below.
 - **Blast** gives whatever movable thing it touches full speed away from it, and sets off explosives.
 - **Breaking**: a wall cell that blast touches becomes rubble with probability 3/4 per meeting, and wood becomes splinters with probability 15/16.
   Rubble and splinters that hit a wall or wood at speed 10 or more break it in the same way. They stop, and the new piece flies on, one step slower.
   Rubble and splinters fall at less than speed 10, so only an explosion can make them break anything. Sand and stone never do.
+
+## Electricity
+
+Sparks are cells of metal with a charge. There are no volts and no closed circuits: a wire works with one end.
+
+1. A battery gives a charge of 8 to any conductor it touches that has none.
+2. The charge drops by 1 per tick. Above 4 it is **live**, and gives a charge of 8 to uncharged conductors it touches.
+   From 4 down to 1 the metal is spent and cannot be charged. This is what makes sparks run forward and never back.
+3. Each live tick heats the metal: iron by 1.5 degrees, lead by 0.5, copper by 0.06. An iron wire therefore works as a heater, and a lead wire as a fuse that melts.
+4. A live cell that touches something flammable or explosive lights it with probability 1/16 per meeting.
+
+## Plants
+
+A plant cell holds 0 to 15 units of water. It drinks a cell of water, which gives 8 units, with probability 1/16 per meeting. It passes water on to plant cells above it,
+and evens it out sideways. With 4 units or more it grows into an empty neighbour: upward with probability 1/32 per meeting, sideways and downward with 1/256.
+One cell of water thus makes two of plant. Plants need neither soil nor light.
+
+## Light
+
+`Shading` decides how a cell looks. Metals, sand, stone and walls glow from 450 degrees: dark red, then orange, then nearly white. Live metal flashes yellow.
+This is only for the eye, but it is tested to look the same from every solver.
 
 ## Explosions
 
@@ -146,7 +178,7 @@ There is no explosion radius. An explosion is made of four local rules:
 4. **Breaking**, as above. A thrown piece can go through at most six cells, as it slows down from 15 to below 10.
 
 Blast also adds seven times the air pressure of a flame, so dust, smoke and steam are blown away from a distance.
-Metals, ice, fuses and the edge of the world do not break. Whatever is cut off from its support stays where it is, because solids never fall.
+Metals, ice, fuses, plants and the edge of the world do not break. Whatever is cut off from its support stays where it is, because solids never fall.
 
 ## Air
 
@@ -164,6 +196,8 @@ The air is a coarse fluid: one air cell per 4x4 grid cells, updated every 4 tick
 - The wind does not carry heat or its own momentum along, so there are no lasting eddies. Heat rises through its own convection rule.
 - Boiling and freezing take no extra energy, and steam takes no more room than the water it came from.
 - Fire needs no oxygen.
+- Heat given to the air is mostly lost, so the total is not conserved there.
+- Plants cannot die of thirst, and a plant that is cut in two hangs in the air like any solid.
 - A heavier powder sinks through a lighter one, even when both are at rest. Stone placed on sand ends up at the bottom.
 - Brine is heavier than water and stays below it, so salt at the bottom of a deep pool stops dissolving.
 

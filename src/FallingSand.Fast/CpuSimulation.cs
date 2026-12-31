@@ -244,7 +244,7 @@ public sealed unsafe class CpuSimulation : ISimulation
             _pool.Run(_bandCount, band =>
             {
                 for (int y = band * BandHeight; y < (band + 1) * BandHeight; y++)
-                    PackedCell.Render((ushort*)RowAt(y).Cells, t + (long)y * Width, Width, c);
+                    PackedCell.Render((ushort*)RowAt(y).Cells, RowAt(y).Heat, t + (long)y * Width, Width, c);
             });
         }
     }

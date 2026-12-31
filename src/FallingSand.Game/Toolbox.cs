@@ -6,6 +6,9 @@ namespace FallingSand.Game;
 /// <summary>What the left mouse button does: places an element, or changes the temperature.</summary>
 public sealed record Tool(string Name, string Hint, byte Element = ElementId.Empty, int HeatChange = 0)
 {
+    /// <summary>Opens or closes the switch that is clicked, instead of painting.</summary>
+    public bool FlipsSwitches { get; init; }
+
     /// <summary>Keyboard shortcut, if it has one.</summary>
     public KeyboardKey Key { get; init; } = KeyboardKey.Null;
 
@@ -30,10 +33,11 @@ public static class Toolbox
         [
             Of(ElementId.Sand, "Piles up, avalanches and sinks in water.", KeyboardKey.One),
             Of(ElementId.Dust, "Falls slowly and is carried by the wind.", KeyboardKey.Five),
-            Of(ElementId.Stone, "Heavy. Drops fast through water. Melts to lava at 1000 degrees.", KeyboardKey.Four),
+            Of(ElementId.Stone, "Heavy. Drops fast through water. Melts to lava at 750 degrees.", KeyboardKey.Four),
             Of(ElementId.Salt, "Dissolves in water and melts ice.", KeyboardKey.S),
             Of(ElementId.Rubble, "Pieces of wall. Breaks things when a blast throws it."),
             Of(ElementId.Splinters, "Pieces of wood. Floats and burns."),
+            Of(ElementId.Rust, "What is left of iron after some time in water."),
         ]),
         new("Liquids",
         [
@@ -41,12 +45,14 @@ public static class Toolbox
             Of(ElementId.Brine, "Salt water. Never freezes, and leaves salt behind when it boils."),
             Of(ElementId.Oil, "Floats on water. Burns.", KeyboardKey.Seven),
             Of(ElementId.Lava, "Lights what burns. Turns to stone when it cools.", KeyboardKey.Eight),
+            Of(ElementId.Acid, "Eats almost anything, soft things first. Water thins it out.", KeyboardKey.A),
             Of(ElementId.Mercury, "Liquid metal, so heavy that stone floats on it.", KeyboardKey.M),
         ]),
         new("Solids",
         [
             Of(ElementId.Wall, "Stays put, until a blast breaks it.", KeyboardKey.Three),
             Of(ElementId.Wood, "Burns above 250 degrees. Blasts splinter it.", KeyboardKey.Six),
+            Of(ElementId.Plant, "Drinks water and grows. Burns.", KeyboardKey.P),
             Of(ElementId.Ice, "Cools its surroundings and melts to water.", KeyboardKey.Nine),
         ]),
         new("Gases",
@@ -56,11 +62,17 @@ public static class Toolbox
         ]),
         new("Metals",
         [
-            Of(ElementId.Iron, "Conducts heat. Never melts or breaks, so it makes good pots and cannons.", KeyboardKey.I),
-            Of(ElementId.Copper, "The best conductor of heat. Melts at 1085 degrees."),
-            Of(ElementId.Lead, "Melts at 327 degrees."),
+            Of(ElementId.Iron, "A wire that gets hot. Never melts or breaks, but rusts in water, and faster in brine.", KeyboardKey.I),
+            Of(ElementId.Copper, "The best wire, for heat and for sparks. Melts at 1085 degrees."),
+            Of(ElementId.Lead, "A wire that melts through after a while. Melts at 327 degrees."),
             Of(ElementId.MoltenCopper, "Pour it into a mould. Turns solid once it lies still and cools."),
             Of(ElementId.MoltenLead, "Pour it into a mould. Turns solid once it lies still and cools."),
+        ]),
+        new("Electricity",
+        [
+            Of(ElementId.Battery, "Sends sparks into any metal it touches.", KeyboardKey.B),
+            Of(ElementId.Switch, "A wire you can interrupt. Green is closed, red is open.", KeyboardKey.K),
+            new Tool("Flip switch", "Click a switch to open or close it.", ElementId.Switch) { Key = KeyboardKey.X, FlipsSwitches = true },
         ]),
         new("Explosives",
         [
@@ -103,6 +115,9 @@ public static class ScenarioHints
         "foundry" => "Molten metal runs out of iron pots.",
         "saltworks" => "Salt dissolves on one side and is boiled out on the other.",
         "demolition" => "Fuses burn towards TNT and a loaded cannon. A house stands under falling nitroglycerin.",
+        "circuit" => "A battery boils water and sets off TNT. Close the red switch to melt the lead wire.",
+        "garden" => "Seedlings drink from a pond and grow.",
+        "acid" => "Acid eats what it can, and iron rusts in fresh and salt water.",
         Empty => "Nothing at all. Build your own.",
         _ => "",
     };

@@ -44,7 +44,7 @@ public sealed class ElementSet
         return this;
     }
 
-    public bool IsPlaceable(byte id) => id != ElementId.Boundary && _elements[id] is not null;
+    public bool IsPlaceable(byte id) => _elements[id] is not null;
 
     /// <summary>Applies the reaction between two touching cells, if there is one and it triggers.</summary>
     public bool TryReact(ref Cell a, ref Cell b, Roll roll)

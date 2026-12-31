@@ -17,13 +17,15 @@ There are two fast solvers. They are good at different things:
 
 - A settled cell has no speed, so it needs no bit of its own: it is marked by `Vy` = -16, which is not a valid speed. That leaves
   5 bits for the element.
+- Solids have no use for `Vx`, so metals keep their charge there and plants their water.
 - Heat is a separate array. Where nothing is warmer or colder than its surroundings, the kernels skip the heat calculations.
 - `Vy` is on top so that one arithmetic shift extracts it with its sign.
 - Rules depend on **properties**, not on element ids. `Traits` turns the shared material definitions into 32-entry tables: density rank,
   speeds, conductivity, melting point and so on. Two byte shuffles look up a property for 16 cells at once.
 - Density ranks make "can A displace B" a single integer comparison.
-- Rare behaviour (salt, blast, debris) sits behind one flag that is tested per vector, so that worlds without it pay almost nothing.
-- The price is a limit of 31 elements and 14 different densities. New ones that need only new numbers require no change here; new behaviour does.
+- Rare behaviour (blast, debris, salt, acid, rust, sparks, plants) lives in `Contacts.cs`, behind one flag that is tested per vector, so that worlds without it pay almost nothing.
+- The price is a limit of 32 ids and 14 different densities. **All 32 ids are now in use.** One more element needs a sixth bit, for example from the shade or by
+  moving charge and speed around.
 - The CPU grid has a border of boundary cells, so the inner loops never test for edges. It lives in 64-byte
   aligned native memory and is accessed through pointers, which avoids bounds checks and GC involvement.
 
@@ -49,7 +51,7 @@ pass3 |AAAAAAAAAABBB|BBBAAAAAAAAAA|                  are completed, also in para
 A band (32 rows) stays in one core's L2 cache for all 24 passes.
 
 **4. Sleeping chunks.** The world is divided into 64x64 chunks. A chunk is *quiet* once it has gone 7 consecutive ticks with
-every grain settled, no slide available and every cell at the surrounding temperature (7 ticks are certain to include all four diagonal block offsets).
+every grain settled, no slide available, nothing charged, no element with slow reactions (iron, salt, acid, plants) and every cell at the surrounding temperature (7 ticks are certain to include all four diagonal block offsets).
 Only non-quiet chunks and their eight neighbours are processed. This is exact, not an approximation: a disturbance
 moves at most 3 cells sideways or down per tick, so it cannot cross a neighbour chunk before that chunk is seen to be active.
 
@@ -72,13 +74,17 @@ discarded. That is 1.5x redundant work in exchange for roughly a tenth of the me
 
 **4. Air.** Four small shaders (sources, pressure, speed, wind) run before every fourth tick. The tile shader reads the wind once per dispatch.
 
-**5. Properties** are packed into six words per element and copied to group-shared memory along with the tile.
+**5. Properties** are packed into seven words per element and copied to group-shared memory along with the tile.
 
-**6. Batching.** Many ticks are recorded into one command list. Cells are read back only when someone asks for them.
+**6. Resting tiles.** After loading a tile, the group checks whether anything in it can change. If not, it skips the ticks and only copies the tile.
+On worlds that mostly rest this halves the time.
+
+**7. Batching.** Many ticks are recorded into one command list. Cells are read back only when someone asks for them.
 
 ## What was left out
 
-- *Skipping resting tiles on the GPU*: possible with indirect dispatch, but the CPU solver already covers that case.
+- *Not starting resting tiles on the GPU at all*: possible with indirect dispatch, and would also save the copying. The CPU solver already covers that case.
+- *Doing the seams between bands as soon as both sides are finished*, instead of after all bands. It was tried and made no reliable difference.
 - *`Parallel.For`*: its scheduling overhead is significant for phases this short.
 - *Runtime async, `Span` pipelines and similar*: there is no I/O here. Spans are used at the API boundary.
 

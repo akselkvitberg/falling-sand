@@ -141,9 +141,10 @@ internal sealed unsafe class AirField : IDisposable
     {
         V cell = Load(row.Cells + x);
         var ids = new Ids(Elements(cell));
-        V filled = IsZero(Lookup(Flags, ids) & N((int)Flag.Thin));
+        V flags = Lookup(Flags, ids);
+        V filled = ~HasBit(flags, (int)Flag.Thin);
         heat += Load(row.Heat + x) >> 4;
-        momentumX += filled & cell << 5 >> 11;
+        momentumX += filled & HasBit(flags, (int)Flag.Movable) & cell << 5 >> 11; // Solids keep other things there.
         momentumY += filled & Unsettle(cell, filled) >> PackedCell.VyShift;
         counts += (filled & N(1)) + (Lookup(Pressures, ids) << PressureShift);
     }

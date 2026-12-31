@@ -23,7 +23,7 @@ public static unsafe class PackedCell
 
     public static ushort Pack(Cell cell)
     {
-        if (!Materials.IsPlaceable(cell.Element))
+        if (!Materials.Exists(cell.Element))
             throw new ArgumentException($"The fast solvers only know the built-in elements, not {cell.Element}.");
         return (ushort)(cell.Element
             | cell.Shade << ShadeShift
@@ -41,19 +41,40 @@ public static unsafe class PackedCell
         };
     }
 
-    /// <summary>Looks up the colour of each cell in a palette with two shades per element.</summary>
-    public static void Render(ushort* cells, uint* pixels, int count, uint* palette)
+    /// <summary>Same as <see cref="Shading.ColorOf"/> for every cell.</summary>
+    public static void Render(ushort* cells, short* heats, uint* pixels, int count, uint* palette)
     {
         int i = 0;
         if (Avx2.IsSupported)
         {
+            fixed (uint* glow = Shading.Glow)
             for (; i <= count - 8; i += 8)
             {
                 Vector256<int> cell = Avx2.ConvertToVector256Int32(cells + i);
                 Vector256<int> index = (cell & Vector256.Create(ElementMask)) << 1 | cell >> ShadeShift & Vector256.Create(1);
-                Avx2.GatherVector256((int*)palette, index, sizeof(int)).Store((int*)pixels + i);
+                Vector256<int> color = Avx2.GatherVector256((int*)palette, index, sizeof(int));
+
+                Vector256<int> glowSteps = Avx2.ConvertToVector256Int32(heats + i) >> Shading.GlowShift;
+                Vector256<int> isWarm = Vector256.GreaterThan(glowSteps, Vector256<int>.Zero);
+                Vector256<int> isCharged = Vector256.GreaterThan(cell & Vector256.Create(VxMask), Vector256.Create(Charge.Spent << VxShift));
+                if ((isWarm | isCharged) != Vector256<int>.Zero)
+                {
+                    Vector256<uint> element = (cell & Vector256.Create(ElementMask)).AsUInt32();
+                    Vector256<int> light = Avx2.GatherVector256((int*)glow, glowSteps & isWarm, sizeof(int));
+                    color = Avx2.AddSaturate(color.AsByte(), (light & IsIn(Shading.GlowingElements, element)).AsByte()).AsInt32();
+                    Vector256<int> spark = Vector256.Create((int)Shading.Spark) & isCharged & IsIn(Shading.Conductors, element);
+                    color = Avx2.AddSaturate(color.AsByte(), spark.AsByte()).AsInt32();
+                }
+                color.Store((int*)pixels + i);
             }
         }
-        for (; i < count; i++) pixels[i] = palette[(cells[i] & ElementMask) << 1 | cells[i] >> ShadeShift & 1];
+        for (; i < count; i++) pixels[i] = Shading.ColorOf(Unpack(cells[i], heats[i]), new ReadOnlySpan<uint>(palette, PaletteSize));
+    }
+
+    /// <summary>All ones where the bit of the element is set.</summary>
+    private static Vector256<int> IsIn(uint elements, Vector256<uint> element)
+    {
+        Vector256<uint> bit = Avx2.ShiftRightLogicalVariable(Vector256.Create(elements), element) & Vector256<uint>.One;
+        return -bit.AsInt32();
     }
 }

@@ -15,7 +15,7 @@ internal readonly partial struct GatherShader(
 {
     public const int Blocked = 256;
     private const int CellSize = 4, BlockingCells = 8;
-    private const uint Thin = 64u << 24;
+    private const uint Thin = 64u << 24, Movable = 1u << 24;
 
     public void Execute()
     {
@@ -32,6 +32,7 @@ internal readonly partial struct GatherShader(
                 if ((traits[element] & Thin) == 0)
                 {
                     filled++;
+                    if ((traits[element] & Movable) == 0) continue; // Solids keep other things in place of speed.
                     momentumX += cell << 21 >> 27;
                     int speedY = cell << 16 >> 27;
                     if (speedY != -16) momentumY += speedY; // -16 marks a settled cell

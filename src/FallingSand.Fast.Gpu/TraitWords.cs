@@ -3,7 +3,7 @@ using FallingSand.Core;
 namespace FallingSand.Fast.Gpu;
 
 /// <summary>
-/// Packs <see cref="Traits"/> into six 32-bit words per element for the shaders:
+/// Packs <see cref="Traits"/> into seven 32-bit words per element for the shaders:
 /// <code>
 /// 0: rank 0-3, terminal speed 4-7, sink speed 8-11, slide speed 12-15, conductivity 16-22, flags 24-31
 /// 1: drag rarity 0-7, burn heat 8-15, hot rarity 16-23, cold rarity 24-31
@@ -11,11 +11,12 @@ namespace FallingSand.Fast.Gpu;
 /// 3: hot limit 0-15, cold limit 16-31
 /// 4: new heat when hot 0-15, new heat when cold 16-31
 /// 5: ignition impact 0-3, pressure 4-6, fragility 8-11, breaks into 12-16, is debris 17
+/// 6: acid rarity 0-7, resistance 8-15, is conductor 16, unstable 17
 /// </code>
 /// </summary>
 internal static class TraitWords
 {
-    public const int WordsPerElement = 6;
+    public const int WordsPerElement = 7;
     public const int Count = ElementId.Limit * WordsPerElement;
 
     public static uint[] Create()
@@ -33,6 +34,7 @@ internal static class TraitWords
             w[4] = Pair(Traits.HotNewHeat[id], Traits.ColdNewHeat[id]);
             w[5] = Traits.IgnitionImpact[id] | (uint)Traits.Pressure[id] << 4 | (uint)Traits.Fragility[id] << 8
                  | (uint)Traits.BreaksInto[id] << 12 | (uint)Traits.IsDebris[id] << 17;
+            w[6] = Traits.AcidRarity[id] | (uint)Traits.Resistance[id] << 8 | (uint)Traits.IsConductor[id] << 16 | (uint)Traits.Unstable[id] << 17;
         }
         return words;
     }

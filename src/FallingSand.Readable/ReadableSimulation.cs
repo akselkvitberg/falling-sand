@@ -84,6 +84,7 @@ public sealed class ReadableSimulation : ISimulation
                 pressure += material.Pressure;
                 if (material.IsThin) continue;
                 filled++;
+                if (!material.IsMovable) continue;
                 momentumX += cell.Vx;
                 momentumY += cell.Vy;
             }
@@ -102,6 +103,7 @@ public sealed class ReadableSimulation : ISimulation
                 Roll roll = RollAt(row, x);
                 _heat.Lose(ref cell, roll);
                 _motion.ApplyForces(ref cell, _air.WindAt(x / AirRules.CellSize, y / AirRules.CellSize), roll);
+                _contact.FadeCharge(ref cell);
                 _heat.ChangePhase(ref cell, roll);
             }
         }
@@ -118,7 +120,7 @@ public sealed class ReadableSimulation : ISimulation
                 Roll roll = RollAt(row, x);
                 _heat.Exchange(ref top, ref bottom);
                 HeatRules.Convect(ref top, ref bottom, roll);
-                _contact.TouchVertically(ref top, ref bottom, roll);
+                _contact.Touch(ref top, ref bottom, isVertical: true, roll);
                 _motion.MeetVertically(ref top, ref bottom, roll);
             }
         }
@@ -147,7 +149,7 @@ public sealed class ReadableSimulation : ISimulation
                 ref Cell left = ref At(x, y), right = ref At(x + 1, y);
                 _heat.Exchange(ref left, ref right);
                 Roll roll = RollAt(row, x);
-                _contact.TouchHorizontally(ref left, ref right, roll);
+                _contact.Touch(ref left, ref right, isVertical: false, roll);
                 _motion.MeetHorizontally(ref left, ref right, roll);
             }
         }
@@ -173,7 +175,7 @@ public sealed class ReadableSimulation : ISimulation
     public void Render(Span<uint> pixels, ReadOnlySpan<uint> palette)
     {
         for (int i = 0; i < _cells.Length; i++)
-            pixels[i] = palette[_cells[i].PaletteIndex];
+            pixels[i] = Shading.ColorOf(_cells[i], palette);
     }
 
     public void Dispose() { }

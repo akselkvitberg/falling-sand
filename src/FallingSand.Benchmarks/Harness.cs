@@ -30,15 +30,22 @@ public static class Harness
         Cell[] start = Scenarios.Create(scenario, width, height);
         using ISimulation world = create(width, height);
 
-        // Untimed run: lets the JIT reach its final tier and finds how many ticks fit in the time.
-        world.Load(start);
-        world.Step(warmupTicks);
-        var clock = Stopwatch.StartNew();
+        // Untimed runs. The JIT compiles a method again in the background after some calls, first to observe it
+        // and then for good. It waits for a pause before each of these, and until then code runs up to ten times slower.
+        var clock = new Stopwatch();
         int ticks = 0;
-        while (clock.Elapsed.TotalSeconds < secondsPerRun)
+        for (int stage = 0; stage < 3; stage++)
         {
-            StepAndFinish(world, batch);
-            ticks += batch;
+            world.Load(start);
+            world.Step(warmupTicks);
+            ticks = 0;
+            clock.Restart();
+            while (clock.Elapsed.TotalSeconds < secondsPerRun)
+            {
+                StepAndFinish(world, batch);
+                ticks += batch;
+            }
+            Thread.Sleep(300);
         }
 
         Thread.Sleep(CoolDown);

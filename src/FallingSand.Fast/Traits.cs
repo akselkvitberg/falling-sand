@@ -23,7 +23,7 @@ public static class Traits
     public static readonly byte[] Flags = Bytes(m => (byte)(
         (m.IsMovable ? Flag.Movable : 0) | (m.Kind == Kind.Gas ? Flag.Gas : 0) | (m.Kind == Kind.Liquid ? Flag.Liquid : 0)
         | (m.Kind == Kind.Powder ? Flag.Powder : 0) | (m.IsHeavy ? Flag.Heavy : 0) | (m.IsLight ? Flag.Light : 0)
-        | (m.IsThin ? Flag.Thin : 0) | (m.Id is ElementId.Salt or ElementId.Blast || m.IsDebris ? Flag.Reactive : 0)));
+        | (m.IsThin ? Flag.Thin : 0) | (m.Id is ElementId.Salt or >= ElementId.FirstInitiator || m.IsDebris || m.IsConductor ? Flag.Reactive : 0)));
 
     public static readonly byte[] TerminalSpeed = Bytes(m => m.TerminalSpeed);
     public static readonly byte[] SinkSpeed = Bytes(m => m.SinkSpeed);
@@ -37,6 +37,10 @@ public static class Traits
     public static readonly byte[] Fragility = Bytes(m => m.Fragility);
     public static readonly byte[] IsDebris = Bytes(m => (byte)(m.IsDebris ? 1 : 0));
 
+    public static readonly byte[] AcidRarity = Bytes(m => m.AcidRarity);
+    public static readonly byte[] IsConductor = Bytes(m => (byte)(m.IsConductor ? 1 : 0));
+    public static readonly byte[] Resistance = Bytes(m => m.Resistance);
+
     public static readonly byte[] BurnHeat = Bytes(m => m.BurnHeat);
     public static readonly byte[] HotBecomes = Bytes(m => m.WhenHot?.Becomes ?? 0);
     public static readonly byte[] HotOrBecomes = Bytes(m => m.WhenHot?.OrBecomes ?? m.WhenHot?.Becomes ?? 0);
@@ -48,8 +52,8 @@ public static class Traits
     public static readonly short[] HotLimit = Shorts(m => m.WhenHot?.Limit ?? short.MaxValue, short.MaxValue);
     public static readonly short[] ColdLimit = Shorts(m => m.WhenCold?.Limit ?? short.MinValue, short.MinValue);
 
-    /// <summary>1 for elements that change at the temperature of the surroundings, such as fire and ice.</summary>
-    public static readonly byte[] Unstable = Bytes(m => (byte)(m.WhenHot?.Limit <= 0 || m.WhenCold?.Limit >= 0 ? 1 : 0));
+    /// <summary>1 for elements that change at the temperature of the surroundings, such as fire and ice, or that must stay awake for other reasons.</summary>
+    public static readonly byte[] Unstable = Bytes(m => (byte)(m.IsRestless || m.WhenHot?.Limit <= 0 || m.WhenCold?.Limit >= 0 ? 1 : 0));
     public static readonly short[] HotNewHeat = Shorts(m => m.WhenHot?.NewHeat ?? KeepHeat, KeepHeat);
     public static readonly short[] ColdNewHeat = Shorts(m => m.WhenCold?.NewHeat ?? KeepHeat, KeepHeat);
 

@@ -52,7 +52,7 @@ public abstract class ScenarioParity(string scenario)
 
 public abstract class EditingParity(SolverFactory create)
 {
-    private static readonly byte[] Elements = [.. Materials.Placeable.Select(m => m.Id)];
+    private static readonly byte[] Elements = [.. Materials.All.Select(m => m.Id)];
 
     private static byte Any(Random random) => Elements[random.Next(Elements.Length)];
 
@@ -107,6 +107,46 @@ public abstract class EditingParity(SolverFactory create)
         }
     }
 
+    /// <summary>
+    /// Slow reactions between cells that are all at rest, each alone in a chunk far from anything that moves.
+    /// This fails if a solver puts them to sleep.
+    /// </summary>
+    [Fact]
+    public void Slow_reactions_go_on_in_a_resting_world()
+    {
+        const int width = 640, height = 64;
+        using var expected = new ReadableSimulation(width, height, 9);
+        using ISimulation actual = create(width, height, 9);
+        (byte, byte)[] pairs =
+        [
+            (ElementId.Iron, ElementId.Water), (ElementId.Iron, ElementId.Brine), (ElementId.Salt, ElementId.Ice),
+            (ElementId.Acid, ElementId.Wall), (ElementId.Plant, ElementId.Water),
+        ];
+        for (int i = 0; i < pairs.Length; i++)
+        {
+            // One cell on top of another in a shaft, so that nothing can slide.
+            int x = 96 + i * 128;
+            for (int y = 28; y < 32; y++)
+            {
+                byte element = y == 30 ? pairs[i].Item1 : y == 31 ? pairs[i].Item2 : ElementId.Wall;
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    Cell cell = Materials.NewCell(dx == 0 && y > 29 ? element : ElementId.Wall);
+                    cell.Heat = 0;
+                    cell.Settled = Materials.Get(cell.Element).IsMovable;
+                    expected[x + dx, y] = actual[x + dx, y] = cell;
+                }
+            }
+            for (int dx = -1; dx <= 1; dx++) expected[x + dx, 32] = actual[x + dx, 32] = Materials.NewCell(ElementId.Wall);
+        }
+        for (int step = 0; step < 12; step++)
+        {
+            expected.Step(250);
+            actual.Step(250);
+            Worlds.AssertSame(expected, actual);
+        }
+    }
+
     /// <summary>Wind must die down the same way when whatever caused it is gone.</summary>
     [Fact]
     public void Wind_without_a_source_fades_identically()
@@ -149,6 +189,8 @@ public abstract class EditingParity(SolverFactory create)
                 byte element = (byte)Any(random);
                 short heat = (short)(random.Next(3) == 0 ? 0 : random.Next(Heat.Min, Heat.Max + 1));
                 cell = new Cell(element, random.Next(2), heat);
+                if (Materials.Get(element).IsConductor) cell.Vx = (sbyte)random.Next(Charge.Full + 1);
+                if (element == ElementId.Plant) cell.Vx = (sbyte)random.Next(16);
                 if (!Materials.Get(element).IsMovable) continue;
                 cell.Vx = (sbyte)random.Next(-15, 16);
                 cell.Vy = (sbyte)random.Next(-15, 16);
@@ -167,15 +209,18 @@ public abstract class EditingParity(SolverFactory create)
         }
     }
 
-    [Fact]
-    public void Rendering_is_identical()
+    [Theory]
+    [InlineData("storm"), InlineData("circuit"), InlineData("foundry")]
+    public void Rendering_is_identical(string scenario)
     {
         const int size = 128;
         uint[] palette = Enumerable.Range(1, 64).Select(i => (uint)i * 0x01020304).ToArray();
         using var expected = new ReadableSimulation(size, size);
         using ISimulation actual = create(size, size, 1);
-        expected.Load(Scenarios.Create("storm", size, size));
-        actual.Load(Scenarios.Create("storm", size, size));
+        expected.Load(Scenarios.Create(scenario, size, size));
+        actual.Load(Scenarios.Create(scenario, size, size));
+        expected.Step(100);
+        actual.Step(100);
         var a = new uint[size * size];
         var b = new uint[size * size];
         expected.Render(a, palette);
@@ -225,6 +270,9 @@ public class KettleParity() : ScenarioParity("kettle");
 public class FoundryParity() : ScenarioParity("foundry");
 public class SaltworksParity() : ScenarioParity("saltworks");
 public class DemolitionParity() : ScenarioParity("demolition");
+public class CircuitParity() : ScenarioParity("circuit");
+public class GardenParity() : ScenarioParity("garden");
+public class AcidParity() : ScenarioParity("acid");
 public class CpuEditingParity() : EditingParity(Cpu.Create);
 public class GpuEditingParity() : EditingParity(Gpu.Create);
 
@@ -233,7 +281,7 @@ public class PackedCellTests
     [Fact]
     public void Packing_round_trips()
     {
-        foreach (byte element in Materials.Placeable.Select(m => m.Id))
+        foreach (byte element in Materials.All.Select(m => m.Id))
             for (int shade = 0; shade < 2; shade++)
                 for (sbyte vx = -15; vx <= 15; vx++)
                     for (sbyte vy = -15; vy <= 15; vy++)

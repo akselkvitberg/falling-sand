@@ -45,6 +45,11 @@ public static class Palette
         Set(ElementId.Fuse, 0x7E8A4E, 0x8B975A);
         Set(ElementId.Rubble, 0x7F7A78, 0x918B87);
         Set(ElementId.Splinters, 0x9A6B3C, 0xAE7E4B);
+        Set(ElementId.Rust, 0x8A4B2C, 0x9C5936);
+        Set(ElementId.Switch, 0xA83228, 0x2F6B3C);
+        Set(ElementId.Acid, 0xB7E61E, 0xC8F23C);
+        Set(ElementId.Plant, 0x2F8F2C, 0x3FA538);
+        Set(ElementId.Battery, 0xA8942A, 0xB8A436);
         Set(ElementId.Blast, 0xFFF0B0, 0xFFFFFF);
         return colors;
     }

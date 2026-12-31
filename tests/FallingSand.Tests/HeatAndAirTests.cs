@@ -70,7 +70,7 @@ public class HeatTests : WorldTests
         using var world = Create();
         Fill(world, ElementId.Water, 0, 60, Size, 68);
         Fill(world, ElementId.Lava, 50, 40, 16, 10);
-        world.Step(400);
+        world.Step(200);
         Assert.True(Count(world, ElementId.Stone) > 100);
         Assert.True(Count(world, ElementId.Steam) > 20);
 

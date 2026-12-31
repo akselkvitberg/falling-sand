@@ -11,7 +11,8 @@ A falling sand game in C# on .NET 11, with three interchangeable solvers:
 All three follow the same rules and produce **identical worlds, cell for cell**. The tests enforce this.
 
 Sand, dust and stone pile up, water flows, freezes and boils, oil and wood burn, lava turns to stone in water. Metals conduct heat
-and can be melted and cast, salt dissolves, and explosives blow craters and break walls. Every cell has a temperature, and heat drives a simulated
+and can be melted and cast, and glow when hot. Batteries send sparks through wires, which heat iron and set off TNT. Plants drink and grow, acid eats, iron rusts,
+salt dissolves, and explosives blow craters and break walls. Every cell has a temperature, and heat drives a simulated
 wind that carries dust, steam and flames.
 
 ## Run
@@ -23,7 +24,7 @@ dotnet run --project src/FallingSand.Game -c Release
 Pick elements, scenario, view, speed and solver in the panel on the right. Point at a button for an explanation. Paint with the left
 mouse button, erase with the right one, and change the brush size with the wheel. Most buttons show their keyboard shortcut.
 
-Changing the solver moves the running world over to it. Good starting points are the scenarios `volcano`, `foundry` and `demolition`. Other settings:
+Changing the solver moves the running world over to it. Good starting points are the scenarios `volcano`, `foundry`, `demolition` and `circuit` (press X and click the red switch). Other settings:
 
 ```powershell
 dotnet run --project src/FallingSand.Game -c Release -- --solver gpu --scenario volcano --size 1920x1024 --scale 1
@@ -53,13 +54,13 @@ Needs Windows, the .NET 11 SDK, a processor with AVX2 and a DirectX 12 GPU.
 In the readable solver an element is a set of numbers, and a reaction is a line of data:
 
 ```csharp
-const byte acid = 40, salt = 41;
+const byte lye = 40, soap = 41;
 
 var elements = ElementSet.CreateDefault()
-    .Add(new Material(acid, "Acid", Kind.Liquid) { Density = 1100, TerminalSpeed = 10, SlideSpeed = 5 })
-    .Add(new Material(salt, "Salt", Kind.Powder) { Density = 1500, TerminalSpeed = 15, SlideSpeed = 2 })
-    .Add(new Reaction(acid, ElementId.Wall,
-        FirstBecomes: ElementId.Empty, SecondBecomes: ElementId.Empty, PercentChance: 20));
+    .Add(new Material(lye, "Lye", Kind.Liquid) { Density = 1100, TerminalSpeed = 10, SlideSpeed = 5 })
+    .Add(new Material(soap, "Soap", Kind.Powder) { Density = 1500, TerminalSpeed = 15, SlideSpeed = 2 })
+    .Add(new Reaction(lye, ElementId.Oil,
+        FirstBecomes: ElementId.Empty, SecondBecomes: soap, PercentChance: 20));
 
 var world = new ReadableSimulation(640, 384, elements: elements);
 ```
@@ -67,5 +68,5 @@ var world = new ReadableSimulation(640, 384, elements: elements);
 Melting, boiling and burning are numbers too: see `Materials`. For new behaviour, subclass `Powder`, `Liquid`, `Gas` or `MovableElement`. To show new elements in the game, also
 add their colours to `Palette`, a line in `Toolbox`, and pass the set in `Solvers.Create`.
 
-The fast solvers know the elements listed in `Materials`, with ids below 32 (15 is taken). An element that needs only new numbers can be added
-there and works in all solvers. New behaviour and reactions must be ported; the parity tests will tell you when the port is right.
+The fast solvers know the elements listed in `Materials`, and all 32 ids that fit in their cells are taken. Changing the numbers of an existing element there
+works in all solvers. A further element needs a larger cell format first (see the performance design). New behaviour and reactions must be ported; the parity tests will tell you when the port is right.
