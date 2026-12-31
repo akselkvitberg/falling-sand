@@ -140,10 +140,18 @@ internal sealed unsafe class AirField : IDisposable
     private static void Add(Row row, int x, ref V heat, ref V momentumX, ref V momentumY, ref V counts)
     {
         V cell = Load(row.Cells + x);
-        var ids = new Ids(Elements(cell));
+        V packedHeat = Load(row.Heat + x);
+        if (AreNarrow(packedHeat)) Add<Ids>(cell, packedHeat, ref heat, ref momentumX, ref momentumY, ref counts);
+        else Add<WideIds>(cell, packedHeat, ref heat, ref momentumX, ref momentumY, ref counts);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Add<T>(V cell, V packedHeat, ref V heat, ref V momentumX, ref V momentumY, ref V counts) where T : struct, IIds<T>
+    {
+        T ids = T.For(T.ElementsOf(cell, packedHeat));
         V flags = Lookup(Flags, ids);
         V filled = ~HasBit(flags, (int)Flag.Thin);
-        heat += Load(row.Heat + x) >> 4;
+        heat += packedHeat >> 4;
         momentumX += filled & HasBit(flags, (int)Flag.Movable) & cell << 5 >> 11; // Solids keep other things there.
         momentumY += filled & Unsettle(cell, filled) >> PackedCell.VyShift;
         counts += (filled & N(1)) + (Lookup(Pressures, ids) << PressureShift);

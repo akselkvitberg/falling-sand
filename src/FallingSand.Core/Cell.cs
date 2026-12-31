@@ -29,7 +29,7 @@ public static class ElementId
 
     /// <summary>
     /// What lies outside the world. An open switch is solid, conducts neither heat nor current and withstands
-    /// everything, which is just what the edge needs. Sharing the id saves one of the 32 that fit in a cell.
+    /// everything, which is just what the edge needs.
     /// </summary>
     public const byte Boundary = Switch;
 
@@ -58,8 +58,27 @@ public static class ElementId
     public const byte Acid = 29;
     public const byte Plant = 30;
     public const byte Battery = 31;
+
+    // The fast solvers do more work where these occur, so the most common elements should stay below 32.
+    public const byte Glass = 32;
+    public const byte MoltenGlass = 33;
+
+    /// <summary>Dust and water.</summary>
+    public const byte Mud = 34;
+
+    /// <summary>The dry powder.</summary>
+    public const byte Cement = 35;
+
+    /// <summary>Cement and water. Sets into <see cref="Concrete"/>.</summary>
+    public const byte WetConcrete = 36;
+
+    public const byte Concrete = 37;
+
+    /// <summary>Flammable gas.</summary>
+    public const byte Gas = 38;
+
     /// <summary>Built-in ids are below this, which is what fits in the fast solvers' cells.</summary>
-    public const int Limit = 32;
+    public const int Limit = 64;
 }
 
 /// <summary>One grid cell, and the common currency between all solvers.</summary>
@@ -83,14 +102,23 @@ public record struct Cell
 
     private byte _flags;
 
-    /// <summary>Temperature relative to the surroundings; see <see cref="Core.Heat"/>. Zero is ambient.</summary>
-    public short Heat;
+    private short _heat;
 
     public Cell(byte element, int shade = 0, short heat = 0)
     {
         Element = element;
         _flags = (byte)(shade & ShadeMask);
         Heat = heat;
+    }
+
+    /// <summary>
+    /// Temperature relative to the surroundings; see <see cref="Core.Heat"/>. Zero is ambient. Always an even number,
+    /// because the fast solvers need the lowest bit for something else.
+    /// </summary>
+    public short Heat
+    {
+        readonly get => _heat;
+        set => _heat = (short)(value & ~1);
     }
 
     /// <summary>At rest and held by static friction. A settled cell always has zero velocity.</summary>
@@ -121,7 +149,9 @@ public static class Charge
     public static bool IsLive(int charge) => charge > Spent;
 }
 
-/// <summary>Heat is stored in sixteenths of a degree above an ambient temperature of 20 degrees Celsius.</summary>
+/// <summary>
+/// Heat is stored in sixteenths of a degree above an ambient temperature of 20 degrees Celsius, in steps of two.
+/// </summary>
 public static class Heat
 {
     public const int UnitsPerDegree = 16;

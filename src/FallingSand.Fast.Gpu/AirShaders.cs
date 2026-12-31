@@ -26,8 +26,9 @@ internal readonly partial struct GatherShader(
                 int index = (ThreadIds.Y * CellSize + y) * width + ThreadIds.X * CellSize + x;
                 int shift = (index & 1) * 16;
                 int cell = (int)(cells[index >> 1] >> shift & 0xFFFF);
-                int element = (cell & 31) * TraitWords.WordsPerElement;
-                heat += (int)(heats[index >> 1] >> shift) << 16 >> 20;
+                int heatBits = (int)(heats[index >> 1] >> shift);
+                int element = ((cell & 31) | (heatBits & 1) << 5) * TraitWords.WordsPerElement;
+                heat += heatBits << 16 >> 20;
                 added += (int)(traits[element + 5] >> 4 & 7);
                 if ((traits[element] & Thin) == 0)
                 {

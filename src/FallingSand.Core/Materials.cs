@@ -42,7 +42,7 @@ public sealed record Material(byte Id, string Name, Kind Kind)
     /// <summary>Share of its heat that a cell loses to the surroundings per tick, in 1/65536.</summary>
     public short HeatLoss { get; init; }
 
-    /// <summary>Heat produced per tick while above the ignition temperature, which is <see cref="WhenHot"/>'s limit.</summary>
+    /// <summary>Heat produced per tick while above the ignition temperature, which is <see cref="WhenHot"/>'s limit. An even number.</summary>
     public byte BurnHeat { get; init; }
 
     /// <summary>Landing at this speed or faster ignites the cell. 0 for never.</summary>
@@ -51,7 +51,7 @@ public sealed record Material(byte Id, string Name, Kind Kind)
     /// <summary>Pressure that a cell adds to the air, in units of <see cref="AirRules.PressureUnit"/>. At most 7.</summary>
     public byte Pressure { get; init; }
 
-    /// <summary>What a blast turns the cell into, if <see cref="Fragility"/> is not 0. That must be movable, and have <see cref="IsDebris"/>.</summary>
+    /// <summary>What a blast turns the cell into, if <see cref="Fragility"/> is not 0. That must be movable. If it has <see cref="IsDebris"/>, it breaks more in turn.</summary>
     public byte BreaksInto { get; init; }
 
     /// <summary>A hit breaks the cell with probability 1-1/(Fragility+1). One less than a power of two, up to 15. 0 withstands blasts.</summary>
@@ -72,7 +72,7 @@ public sealed record Material(byte Id, string Name, Kind Kind)
     /// <summary>Sparks run through it. Switches must also be closed.</summary>
     public bool IsConductor { get; init; }
 
-    /// <summary>Heat gained per tick with a live spark.</summary>
+    /// <summary>Heat gained per tick with a live spark. An even number.</summary>
     public byte Resistance { get; init; }
 
     /// <summary>
@@ -149,6 +149,7 @@ public static class Materials
         new(ElementId.Sand, "Sand", Kind.Powder)
         {
             AcidRarity = 255, Glows = true, Density = 1600, TerminalSpeed = 15, SlideSpeed = 2, DragRarity = 31, Conductivity = 4, HeatLoss = 20,
+            WhenHot = new(Heat.FromCelsius(950), ElementId.MoltenGlass, Rarity: 31), // Hotter than any flame.
         },
         new(ElementId.Stone, "Stone", Kind.Powder)
         {
@@ -194,7 +195,7 @@ public static class Materials
         },
         new(ElementId.Copper, "Copper", Kind.Solid)
         {
-            Conductivity = 127, HeatLoss = 10, AcidRarity = 255, IsConductor = true, Resistance = 1, Glows = true,
+            Conductivity = 127, HeatLoss = 10, AcidRarity = 255, IsConductor = true, Resistance = 2, Glows = true,
             WhenHot = new(Heat.FromCelsius(1085), ElementId.MoltenCopper, Rarity: 7),
         },
         new(ElementId.MoltenCopper, "Molten copper", Kind.Liquid)
@@ -247,7 +248,7 @@ public static class Materials
         },
         new(ElementId.Fuse, "Fuse", Kind.Solid)
         {
-            AcidRarity = 63, Conductivity = 16, HeatLoss = 20, BurnHeat = 255,
+            AcidRarity = 63, Conductivity = 16, HeatLoss = 20, BurnHeat = 254,
             WhenHot = new(Heat.FromCelsius(150), ElementId.Fire, Rarity: 31, FlameHeat),
         },
         new(ElementId.Blast, "Blast", Kind.Gas)
@@ -267,6 +268,46 @@ public static class Materials
             BreaksInto = ElementId.Splinters, Fragility = 15,
         },
         new(ElementId.Battery, "Battery", Kind.Solid) { Conductivity = 16, HeatLoss = 20, AcidRarity = 255 },
+
+        // Glass resists acid. It melts far too hot to do so in a fire.
+        new(ElementId.Glass, "Glass", Kind.Solid)
+        {
+            Conductivity = 10, HeatLoss = 20, Glows = true, BreaksInto = ElementId.Sand, Fragility = 15,
+            WhenHot = new(Heat.FromCelsius(950), ElementId.MoltenGlass, Rarity: 31),
+        },
+        new(ElementId.MoltenGlass, "Molten glass", Kind.Liquid)
+        {
+            Density = 2600, TerminalSpeed = 8, SinkSpeed = 4, SlideSpeed = 3, DragRarity = 31, Conductivity = 12, HeatLoss = 20,
+            InitialHeat = Heat.FromCelsius(1250),
+            WhenCold = new(Heat.FromCelsius(700), ElementId.Glass, Rarity: 31, AtRest: true),
+        },
+
+        // Half of the mud was water, and that boils off first.
+        new(ElementId.Mud, "Mud", Kind.Powder)
+        {
+            Density = 1500, TerminalSpeed = 10, SlideSpeed = 1, Conductivity = 24, HeatLoss = 20, AcidRarity = 63,
+            WhenHot = new(Heat.FromCelsius(105), ElementId.Steam, Rarity: 31, OrBecomes: ElementId.Dust),
+        },
+
+        new(ElementId.Cement, "Cement", Kind.Powder)
+        {
+            Density = 1400, TerminalSpeed = 10, SlideSpeed = 1, DragRarity = 15, Conductivity = 6, HeatLoss = 20, AcidRarity = 63,
+        },
+        new(ElementId.WetConcrete, "Wet concrete", Kind.Liquid)
+        {
+            Density = 1600, TerminalSpeed = 10, SinkSpeed = 8, SlideSpeed = 2, DragRarity = 7, IsHeavy = true, Conductivity = 24, HeatLoss = 20,
+            IsRestless = true,
+        },
+        new(ElementId.Concrete, "Concrete", Kind.Solid)
+        {
+            Conductivity = 6, HeatLoss = 20, BreaksInto = ElementId.Rubble, Fragility = 1, AcidRarity = 255, Glows = true,
+        },
+
+        new(ElementId.Gas, "Gas", Kind.Gas)
+        {
+            Density = 1, TerminalSpeed = 5, DragRarity = 7, IsLight = true, Conductivity = 16, HeatLoss = 20, BurnHeat = 254,
+            WhenHot = new(Heat.FromCelsius(150), ElementId.Fire, Rarity: 7, FlameHeat),
+        },
 
         // Also the edge of the world, so nothing may ever change it. See ElementId.Boundary.
         new(ElementId.Switch, "Switch", Kind.Solid) { IsConductor = true },

@@ -81,7 +81,7 @@ public sealed unsafe class CpuSimulation : ISimulation
         {
             CheckPosition(x, y);
             RowAt(y).Cells[x] = (short)PackedCell.Pack(value);
-            RowAt(y).Heat[x] = value.Heat;
+            RowAt(y).Heat[x] = PackedCell.PackHeat(value);
             _chunks.Wake(x / Kernels.ChunkSize, y / Kernels.ChunkSize);
         }
     }
@@ -206,7 +206,7 @@ public sealed unsafe class CpuSimulation : ISimulation
             for (int x = 0; x < source.Length; x++)
             {
                 row.Cells[x] = (short)PackedCell.Pack(source[x]);
-                row.Heat[x] = source[x].Heat;
+                row.Heat[x] = PackedCell.PackHeat(source[x]);
             }
         }
         _air.Clear();

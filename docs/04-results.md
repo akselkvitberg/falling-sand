@@ -28,6 +28,7 @@ Each figure is the median of 5 runs (3 for the readable solver) from the same st
 
 - **SIMD and the compact format give about 15x on one thread** when everything moves. Threads add another 6 to 7x.
 - **The GPU wins when everything moves**, by about 1.9x over the CPU. In calmer worlds of 2048x2048 the two are close.
+- These are the numbers of version 4. See below for what version 5 costs on top.
 - **The CPU wins on large worlds that mostly rest**, by 2.6x for beach at 4096x4096, because it skips resting chunks altogether.
   It is the default in the game.
 ## What features cost
@@ -58,6 +59,22 @@ the CPU solver (+4%). On the GPU, single runs at 2048x2048 differed by 0 to 6%, 
   about five times longer, so there is more to calculate.
 - **Drawing** now needs the heat too, for the glow. Copying out and colouring a 2048x2048 picture takes 0.6 ms on the CPU solver (was 0.4).
   For the GPU solver it is 1.1 ms (was 1.2), after spreading the colouring over all threads.
+
+### Version 5: room for 64 elements
+
+Glass, mud, concrete and gas needed a sixth bit for the element. Old and new code ran in turns at 2048x2048, three rounds each (one thread: 1024x1024, two rounds or more).
+None of these worlds contains a new element, so this is the price of the room alone:
+
+| Scenario | CPU, 1 thread | CPU, 20 threads | GPU |
+|---|--:|--:|--:|
+| storm | +4 to 9% | about +4% | +8% |
+| volcano | +6% | about +5% | +7% |
+| beach | no difference | +15% (0.17 to 0.20 ms) | too noisy to tell |
+| forest | +15% | +13% | too noisy to tell |
+| demolition | +20% | +18% (0.29 to 0.34 ms) | too noisy to tell |
+
+Warm worlds pay most, as the heat now shares its 16 bits. One thread sometimes ran forest and demolition another 20% slower for a whole run, which the old code did not.
+The reason for that is not known.
 
 ## Frame time
 

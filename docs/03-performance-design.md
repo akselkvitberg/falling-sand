@@ -11,21 +11,24 @@ There are two fast solvers. They are good at different things:
 ## Data: a cell in 16 bits, plus 16 bits of heat
 
 ```
-15    11 10     6    5    4       0
-[  Vy  ] [  Vx  ] [shade] [element]
+15    11 10     6    5    4       0          15        1       0
+[  Vy  ] [  Vx  ] [shade] [element]          [  heat  ] [element, top bit]
 ```
 
 - A settled cell has no speed, so it needs no bit of its own: it is marked by `Vy` = -16, which is not a valid speed. That leaves
-  5 bits for the element.
+  5 bits for the element in the cell. The sixth is the lowest bit of the heat, which is always even.
+- The common elements have ids below 32. Where all of them are, the sixth bit is 0, and the CPU kernels run a version that looks at half as many
+  entries. Each kernel is written once and compiled for both. The version for high ids must be a method of its own: with both in one loop,
+  the JIT compiler stopped inlining, and warm worlds took about 40% longer.
 - Solids have no use for `Vx`, so metals keep their charge there and plants their water.
 - Heat is a separate array. Where nothing is warmer or colder than its surroundings, the kernels skip the heat calculations.
 - `Vy` is on top so that one arithmetic shift extracts it with its sign.
-- Rules depend on **properties**, not on element ids. `Traits` turns the shared material definitions into 32-entry tables: density rank,
-  speeds, conductivity, melting point and so on. Two byte shuffles look up a property for 16 cells at once.
+- Rules depend on **properties**, not on element ids. `Traits` turns the shared material definitions into 64-entry tables: density rank,
+  speeds, conductivity, melting point and so on. Two byte shuffles look up a property for 16 cells at once, or four where there are high ids.
 - Density ranks make "can A displace B" a single integer comparison.
-- Rare behaviour (blast, debris, salt, acid, rust, sparks, plants) lives in `Contacts.cs`, behind one flag that is tested per vector, so that worlds without it pay almost nothing.
-- The price is a limit of 32 ids and 14 different densities. **All 32 ids are now in use.** One more element needs a sixth bit, for example from the shade or by
-  moving charge and speed around.
+- Rare behaviour (blast, debris, salt, acid, rust, sparks, plants, concrete) lives in `Contacts.cs`, behind one flag that is tested per vector, so that worlds without it pay almost nothing.
+  Dust is too common for the flag, so dust on water has a test of its own.
+- The price is a limit of 64 ids, of which 39 are in use, and 14 different densities, of which 13 are.
 - The CPU grid has a border of boundary cells, so the inner loops never test for edges. It lives in 64-byte
   aligned native memory and is accessed through pointers, which avoids bounds checks and GC involvement.
 

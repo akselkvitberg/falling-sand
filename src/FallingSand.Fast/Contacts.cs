@@ -25,8 +25,19 @@ internal static unsafe partial class Kernels
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Touch(ref V topOrLeft, ref V bottomOrRight, ref V topOrLeftHeat, ref V bottomOrRightHeat, V noise, bool isVertical)
     {
+        if (isVertical) Soak(ref topOrLeft, ref bottomOrRight, ref topOrLeftHeat, ref bottomOrRightHeat);
         Act(ref topOrLeft, ref bottomOrRight, ref topOrLeftHeat, ref bottomOrRightHeat, isVertical, 1, noise);
         Act(ref bottomOrRight, ref topOrLeft, ref bottomOrRightHeat, ref topOrLeftHeat, isVertical, -1, noise);
+    }
+
+    /// <summary>Dust and water become two cells of mud.</summary>
+    private static void Soak(ref V top, ref V bottom, ref V topHeat, ref V bottomHeat)
+    {
+        V topElement = Elements(top, topHeat), bottomElement = Elements(bottom, bottomHeat);
+        V soaks = Same(topElement, N(ElementId.Dust)) & Same(bottomElement, N(ElementId.Water))
+            | Same(topElement, N(ElementId.Water)) & Same(bottomElement, N(ElementId.Dust));
+        Become(ref top, ref topHeat, soaks, N(ElementId.Mud));
+        Become(ref bottom, ref bottomHeat, soaks, N(ElementId.Mud));
     }
 
     /// <summary>
@@ -35,8 +46,8 @@ internal static unsafe partial class Kernels
     /// </summary>
     private static void Act(ref V self, ref V other, ref V selfHeat, ref V otherHeat, bool isVertical, int direction, V noise)
     {
-        V me = Elements(self), you = Elements(other);
-        Ids myIds = new(me), yourIds = new(you);
+        V me = Elements(self, selfHeat), you = Elements(other, otherHeat);
+        WideIds myIds = new(me), yourIds = new(you);
         if (HasBit(Lookup(Flags, myIds), (int)Flag.Reactive) == V.Zero) return;
 
         V becomes = Lookup(HotBecomes, yourIds);
@@ -45,13 +56,14 @@ internal static unsafe partial class Kernels
         V blasts = Same(me, N(ElementId.Blast)), debris = ~IsZero(Lookup(Debris, myIds));
         if ((blasts | debris) != V.Zero)
         {
-            otherHeat = ConditionalSelect(blasts & isLit, N(Heat.Max), otherHeat);
+            otherHeat = ConditionalSelect(blasts & isLit, N(Heat.Max) | HighBit(otherHeat), otherHeat);
 
             V awake = Unsettle(self, V.AllBitsSet);
             V speed = isVertical ? Vy(awake) : Vx(awake);
             V hits = blasts | debris & GreaterThan(direction > 0 ? speed : -speed, N(ShockSpeed - 1));
             V breaks = hits & ~IsZero(noise >>> 6 & Lookup(Fragilities, yourIds));
-            other = ConditionalSelect(breaks, WithSpeed(Become(other, Lookup(BreaksInto, yourIds)), speed - N(direction), isVertical), other);
+            Become(ref other, ref otherHeat, breaks, Lookup(BreaksInto, yourIds));
+            other = ConditionalSelect(breaks, WithSpeed(other, speed - N(direction), isVertical), other);
             self = ConditionalSelect(breaks, WithSpeed(awake, V.Zero, isVertical), self);
 
             V throws = blasts & ~Same(you, N(ElementId.Blast)) & (HasBit(Lookup(Flags, yourIds), Movable) | breaks);
@@ -76,7 +88,7 @@ internal static unsafe partial class Kernels
             V takes = sends & Conducts(other, you, yourIds) & IsZero(other & N(PackedCell.VxMask));
             other = ConditionalSelect(takes, WithVx(other, N(Charge.Full)), other);
             V ignites = isLive & (isLit | Same(becomes, N(ElementId.Fire))) & IsZero(noise & N(15 << 6));
-            otherHeat = ConditionalSelect(ignites, Max(otherHeat, N(FlameHeat)), otherHeat);
+            otherHeat = ConditionalSelect(ignites, Max(otherHeat, N(FlameHeat) | HighBit(otherHeat)), otherHeat);
         }
 
         V iron = Same(me, N(ElementId.Iron));
@@ -84,7 +96,7 @@ internal static unsafe partial class Kernels
         {
             V rusts = iron & (Same(you, N(ElementId.Water)) & IsZero(noise >>> 6)
                 | (Same(you, N(ElementId.Brine)) | Same(you, N(ElementId.Salt))) & IsZero(noise & N(63 << 6)));
-            self = ConditionalSelect(rusts, Become(self, N(ElementId.Rust)), self);
+            Become(ref self, ref selfHeat, rusts, N(ElementId.Rust));
         }
 
         V acid = Same(me, N(ElementId.Acid));
@@ -92,25 +104,32 @@ internal static unsafe partial class Kernels
         {
             V rarity = Lookup(AcidRarities, yourIds);
             V eats = acid & ~IsZero(rarity) & IsZero(noise >>> 6 & rarity);
-            other = ConditionalSelect(eats, Become(other, V.Zero), other);
+            Become(ref other, ref otherHeat, eats, V.Zero);
             selfHeat = ConditionalSelect(eats, Min(selfHeat + N(AcidHeat), N(Heat.Max)), selfHeat);
-            self = ConditionalSelect(eats & IsZero(noise & N(7)), Become(self, V.Zero), self);
+            Become(ref self, ref selfHeat, eats & IsZero(noise & N(7)), V.Zero);
 
             V thins = acid & (Same(you, N(ElementId.Water)) | Same(you, N(ElementId.Brine))) & IsZero(noise >>> 10);
             self = ConditionalSelect(thins, self & N(~PackedCell.ElementMask) | N(ElementId.Water), self);
         }
 
+        V mixes = Same(me, N(ElementId.Cement)) & Same(you, N(ElementId.Water));
+        Become(ref self, ref selfHeat, mixes, N(ElementId.WetConcrete));
+        Become(ref other, ref otherHeat, mixes, N(ElementId.WetConcrete));
+        V sets = Same(me, N(ElementId.WetConcrete)) & IsZero(Unsettle(self, V.AllBitsSet) & N(PackedCell.VyMask)) & IsZero(noise >>> 3);
+        Become(ref self, ref selfHeat, sets, N(ElementId.Concrete));
+
         V plant = Same(me, N(ElementId.Plant));
-        if (plant != V.Zero) Live(ref self, ref other, plant, you, isVertical, direction, noise);
+        if (plant != V.Zero) Live(ref self, ref other, ref otherHeat, plant, you, isVertical, direction, noise);
     }
 
-    /// <summary>Plants drink, pass water on to each other, mostly upward, and use it to grow into empty space.</summary>
-    private static void Live(ref V self, ref V other, V plant, V you, bool isVertical, int direction, V noise)
+    /// <summary>Plants drink from water and mud, pass water on to each other, mostly upward, and use it to grow into empty space.</summary>
+    private static void Live(ref V self, ref V other, ref V otherHeat, V plant, V you, bool isVertical, int direction, V noise)
     {
         bool isUp = isVertical && direction < 0;
         V myWater = Vx(self), yourWater = Vx(other);
 
-        V drinks = plant & Same(you, N(ElementId.Water)) & LessThan(myWater, N(DrinkSize)) & IsZero(noise & N(15 << 6));
+        V isMud = Same(you, N(ElementId.Mud));
+        V drinks = plant & (isMud | Same(you, N(ElementId.Water))) & LessThan(myWater, N(DrinkSize)) & IsZero(noise & N(15 << 6));
         V gives = plant & Same(you, N(ElementId.Plant));
         if (isUp) gives &= GreaterThan(myWater, V.Zero) & LessThan(yourWater, N(MaxWater));
         else if (!isVertical) gives &= GreaterThan(myWater, yourWater + V.One);
@@ -120,27 +139,31 @@ internal static unsafe partial class Kernels
         // Masks are -1, so adding one subtracts 1.
         self = ConditionalSelect(plant, WithVx(self, myWater + (drinks & N(DrinkSize)) + gives - (grows & N(GrowthCost))), self);
         other = ConditionalSelect(gives, WithVx(other, yourWater + V.One), other);
-        other = ConditionalSelect(drinks, Become(other, V.Zero), other);
+        Become(ref other, ref otherHeat, drinks, isMud & N(ElementId.Dust));
         V shoot = noise >>> 15 << PackedCell.ShadeShift | N(ElementId.Plant);
         other = ConditionalSelect(grows, shoot, other);
     }
 
     /// <summary>A spark fades and warms the metal it is in.</summary>
-    private static void FadeCharge(ref V cell, ref V heat, in Ids ids, V charged)
+    private static void FadeCharge<T>(ref V cell, ref V heat, in T ids, V charged) where T : struct, IIds<T>
     {
         V fades = charged & ~IsZero(Lookup(Conductors, ids));
         V charge = Vx(cell);
         V warms = fades & GreaterThan(charge, N(Charge.Spent));
-        heat = ConditionalSelect(warms, Min(heat + Lookup(Resistances, ids), N(Heat.Max)), heat);
+        heat = ConditionalSelect(warms, Min(heat + Lookup(Resistances, ids), N(Heat.Max) | HighBit(heat)), heat);
         cell = ConditionalSelect(fades, WithVx(cell, charge - V.One), cell);
     }
 
-    private static V Conducts(V cell, V element, in Ids ids) =>
+    private static V Conducts(V cell, V element, in WideIds ids) =>
         ~IsZero(Lookup(Conductors, ids)) & (~Same(element, N(ElementId.Switch)) | HasBit(cell, ShadeBit));
 
-    /// <summary>Another element in the same place, at rest.</summary>
+    /// <summary>Another element in the same place, at rest and just as warm.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static V Become(V cell, V element) => cell & N(ShadeBit) | element;
+    private static void Become(ref V cell, ref V heat, V where, V element)
+    {
+        cell = ConditionalSelect(where, cell & N(ShadeBit) | element & N(PackedCell.ElementMask), cell);
+        heat = ConditionalSelect(where, Warmth(heat) | element >>> PackedCell.ElementBits, heat);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static V WithSpeed(V cell, V speed, bool isVertical) => isVertical ? WithVy(cell, speed) : WithVx(cell, speed);

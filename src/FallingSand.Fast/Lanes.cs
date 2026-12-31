@@ -12,12 +12,14 @@ internal static unsafe class Lanes
 {
     public const int Count = 16;
 
-    /// <summary>One property for each of 32 elements. A shuffle can only look up 16 entries, so there are two halves.</summary>
+    /// <summary>One property for each of 64 elements. A shuffle can only look up 16 entries, so there are four parts.</summary>
     public readonly struct Table(byte[] values)
     {
-        // Each half is repeated in both 128-bit halves of the vector, as the shuffle instruction needs it.
-        public readonly Vector256<byte> First = Create(Vector128.Create(values), Vector128.Create(values));
-        public readonly Vector256<byte> Second = Create(Vector128.Create(values, 16), Vector128.Create(values, 16));
+        public readonly Vector256<byte> First = Part(values, 0), Second = Part(values, 1), Third = Part(values, 2), Fourth = Part(values, 3);
+
+        /// <summary>Repeated in both 128-bit halves of the vector, as the shuffle instruction needs it.</summary>
+        private static Vector256<byte> Part(byte[] values, int part) =>
+            Create(Vector128.Create(values, part * 16), Vector128.Create(values, part * 16));
     }
 
     public static Table LowTable(short[] values) => new([.. values.Select(v => (byte)v)]);
@@ -25,14 +27,92 @@ internal static unsafe class Lanes
     public static Table HighTable(short[] values) => new([.. values.Select(v => (byte)(v >> 8))]);
 
     /// <summary>
-    /// Element ids prepared for lookups. A shuffle yields 0 where the top bit of an index byte is set. The
-    /// additions set it in the upper byte of every lane, and in the lower byte if the id belongs to the other half.
+    /// Element ids prepared for lookups. The kernels are compiled once for each of the two implementations: most vectors
+    /// hold only ids below 32, which need half the work.
     /// </summary>
-    public readonly struct Ids(V elements)
+    public interface IIds<T> where T : struct, IIds<T>
     {
-        public readonly Vector256<byte> First = (elements + N(0x8070)).AsByte();
-        public readonly Vector256<byte> Second = (elements + N(0x80F0)).AsByte();
+        static abstract bool IsWide { get; }
+        static abstract V ElementsOf(V cells, V heat);
+        static abstract V WarmthOf(V heat);
+        static abstract T For(V elements);
+        static abstract V Find(in Table table, in T ids);
     }
+
+    /// <summary>
+    /// For ids below 32. A shuffle yields 0 where the top bit of an index byte is set. The
+    /// additions set it in the upper byte of every lane, and in the lower byte if the id belongs to the other part.
+    /// </summary>
+    public readonly struct Ids : IIds<Ids>
+    {
+        public readonly Vector256<byte> First, Second;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Ids(V elements)
+        {
+            First = (elements + N(0x8070)).AsByte();
+            Second = (elements + N(0x80F0)).AsByte();
+        }
+
+
+        public static bool IsWide => false;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static V ElementsOf(V cells, V heat) => cells & N(PackedCell.ElementMask);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static V WarmthOf(V heat) => heat;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Ids For(V elements) => new(elements);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static V Find(in Table table, in Ids ids) =>
+            (Avx2.Shuffle(table.First, ids.First) | Avx2.Shuffle(table.Second, ids.Second)).AsInt16();
+    }
+
+    /// <summary>For all ids. The exclusive or turns the ids of one part into 0 to 15, and all others into more than that.</summary>
+    public readonly struct WideIds : IIds<WideIds>
+    {
+        private readonly Vector256<byte> _first, _second, _third, _fourth;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public WideIds(V elements)
+        {
+            _first = (elements + N(0x8070)).AsByte();
+            _second = ((elements ^ N(16)) + N(0x8070)).AsByte();
+            _third = ((elements ^ N(32)) + N(0x8070)).AsByte();
+            _fourth = ((elements ^ N(48)) + N(0x8070)).AsByte();
+        }
+
+        public static bool IsWide => true;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static V ElementsOf(V cells, V heat) => Elements(cells, heat);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static V WarmthOf(V heat) => Warmth(heat);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static WideIds For(V elements) => new(elements);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static V Find(in Table table, in WideIds ids) =>
+            (Avx2.Shuffle(table.First, ids._first) | Avx2.Shuffle(table.Second, ids._second)
+            | Avx2.Shuffle(table.Third, ids._third) | Avx2.Shuffle(table.Fourth, ids._fourth)).AsInt16();
+    }
+
+    /// <summary>Whether all elements have ids below 32, judging by the heat of their cells.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool AreNarrow(V heat) => Avx.TestZ(heat, N(PackedCell.HighElement));
+
+    /// <summary>The bit of the element id that is stored with the heat.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static V HighBit(V heat) => heat & N(PackedCell.HighElement);
+
+    /// <summary>The heat alone.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static V Warmth(V heat) => heat & N(~PackedCell.HighElement);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static V N(int value) => Create((short)value);
@@ -48,14 +128,13 @@ internal static unsafe class Lanes
     public static V HasBit(V value, int bits) => ~IsZero(value & N(bits));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static V Lookup(in Table table, in Ids ids) =>
-        (Avx2.Shuffle(table.First, ids.First) | Avx2.Shuffle(table.Second, ids.Second)).AsInt16();
+    public static V Lookup<T>(in Table table, in T ids) where T : struct, IIds<T> => T.Find(table, ids);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static V Lookup(in Table low, in Table high, in Ids ids) => Lookup(low, ids) | Lookup(high, ids) << 8;
+    public static V Lookup<T>(in Table low, in Table high, in T ids) where T : struct, IIds<T> => Lookup(low, ids) | Lookup(high, ids) << 8;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static V Elements(V cells) => cells & N(PackedCell.ElementMask);
+    public static V Elements(V cells, V heat) => cells & N(PackedCell.ElementMask) | HighBit(heat) << PackedCell.ElementBits;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static V IsSettled(V cells) => Same(cells & N(PackedCell.VyMask), N(PackedCell.Settled));

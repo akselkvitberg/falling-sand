@@ -123,7 +123,7 @@ public sealed unsafe class GpuSimulation : ISimulation
             int index = IndexOf(x, y);
             ushort packed = PackedCell.Pack(value);
             _cells.Fetch()[index] = packed;
-            _heat.Fetch()[index] = value.Heat;
+            _heat.Fetch()[index] = PackedCell.PackHeat(value);
             _deviceIsCurrent = false;
         }
     }
@@ -185,7 +185,7 @@ public sealed unsafe class GpuSimulation : ISimulation
         for (int i = 0; i < cells.Length; i++)
         {
             _cells.Host[i] = PackedCell.Pack(cells[i]);
-            _heat.Host[i] = cells[i].Heat;
+            _heat.Host[i] = PackedCell.PackHeat(cells[i]);
         }
         _cells.HostIsCurrent = _heat.HostIsCurrent = true;
         _deviceIsCurrent = false;

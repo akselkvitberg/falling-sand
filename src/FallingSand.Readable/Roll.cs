@@ -12,7 +12,11 @@ public readonly struct Roll(ushort bits)
     public bool Gravity => (bits & 3) == 0;
     public bool Drag(byte rarity) => (bits >> 2 & rarity) == 0;
     public bool PhaseChange(byte rarity) => (bits & rarity) == 0;
-    public bool SmallHeatLoss => (bits >> 9 & 7) == 0;
+    public bool SmallHeatLoss => (bits >> 9 & 15) == 0;
+
+    /// <summary>Added before a heat loss is rounded down to an even number, so that it is right on average.</summary>
+    public int HeatRounding => bits >> 13 & 1;
+
     public bool OtherOutcome => (bits >> 8 & 1) != 0;
     public bool Wander => (bits >> 12 & 7) == 0;
     public int WanderSign => (bits >> 15) != 0 ? 1 : -1;
@@ -35,6 +39,7 @@ public readonly struct Roll(ushort bits)
     public bool RustsInSalt => (bits >> 6 & 63) == 0;
     public bool Drinks => (bits >> 6 & 15) == 0;
     public bool Grows(byte rarity) => (bits >> 6 & rarity) == 0;
+    public bool Sets => (bits >> 3) == 0;
     public int Shade => bits >> 15;
     public bool Convection => (bits >> 13 & 1) != 0;
 

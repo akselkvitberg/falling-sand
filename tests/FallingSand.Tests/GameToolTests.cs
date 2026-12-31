@@ -49,8 +49,8 @@ public class WorldFileTests : WorldTests
     {
         Cell[] impossible =
         [
-            new(32), new(255), new(ElementId.Sand) { Vx = 16 }, new(ElementId.Sand) { Vy = -128 },
-            new(ElementId.Sand) { Vy = 3, Settled = true }, new(ElementId.Copper) { Vx = -1 }, new(ElementId.Sand, heat: Heat.Max + 1),
+            new(63), new(255), new(ElementId.Sand) { Vx = 16 }, new(ElementId.Sand) { Vy = -128 },
+            new(ElementId.Sand) { Vy = 3, Settled = true }, new(ElementId.Copper) { Vx = -1 }, new(ElementId.Sand, heat: Heat.Max + 2),
         ];
         foreach (Cell cell in impossible)
         {

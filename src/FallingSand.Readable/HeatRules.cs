@@ -13,7 +13,8 @@ public sealed class HeatRules(ElementSet elements)
     {
         if (cell.Heat == 0) return;
         int size = Math.Abs((int)cell.Heat);
-        int loss = (size * elements[cell].Material.HeatLoss >> 16) + (roll.SmallHeatLoss ? 1 : 0);
+        int loss = (size * elements[cell].Material.HeatLoss >> 16) + roll.HeatRounding & ~1;
+        if (roll.SmallHeatLoss) loss += 2;
         cell.Heat -= (short)(Math.Sign(cell.Heat) * loss);
     }
 
@@ -46,9 +47,9 @@ public sealed class HeatRules(ElementSet elements)
         int difference = a.Heat - b.Heat;
         if (difference == 0) return;
         int conductivity = Math.Min(elements[a].Material.Conductivity, elements[b].Material.Conductivity);
-        int flow = Math.Abs(difference) * conductivity >> 8, sign = Math.Sign(difference);
-        a.Heat -= (short)(sign * (b.IsEmpty && !a.IsEmpty ? flow >> Heat.AirCapacityShift : flow));
-        b.Heat += (short)(sign * (a.IsEmpty && !b.IsEmpty ? flow >> Heat.AirCapacityShift : flow));
+        int flow = Math.Abs(difference) * conductivity >> 8 & ~1, sign = Math.Sign(difference);
+        a.Heat -= (short)(sign * (b.IsEmpty && !a.IsEmpty ? flow >> Heat.AirCapacityShift & ~1 : flow));
+        b.Heat += (short)(sign * (a.IsEmpty && !b.IsEmpty ? flow >> Heat.AirCapacityShift & ~1 : flow));
     }
 
     /// <summary>Hot air trades places with cooler air above it.</summary>

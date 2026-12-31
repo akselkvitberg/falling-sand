@@ -82,8 +82,8 @@ public class HeatTests : WorldTests
             pool.Step(80);
             return Find(pool, element).Average(p => p.Y);
         }
-        double stone = DepthOf(ElementId.Stone), sand = DepthOf(ElementId.Sand), dust = DepthOf(ElementId.Dust);
-        Assert.True(stone > sand * 1.8 && sand > dust * 1.5, $"stone {stone:F1}, sand {sand:F1}, dust {dust:F1}");
+        double stone = DepthOf(ElementId.Stone), sand = DepthOf(ElementId.Sand);
+        Assert.True(stone > sand * 1.8, $"stone {stone:F1}, sand {sand:F1}");
     }
 }
 

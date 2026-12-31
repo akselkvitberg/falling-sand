@@ -3,7 +3,7 @@ namespace FallingSand.Core;
 /// <summary>Starting worlds shared by the game, the tests and the benchmarks.</summary>
 public static class Scenarios
 {
-    public static readonly string[] Names = ["storm", "hourglass", "dam", "beach", "volcano", "forest", "kettle", "foundry", "saltworks", "demolition", "circuit", "garden", "acid"];
+    public static readonly string[] Names = ["storm", "hourglass", "dam", "beach", "volcano", "forest", "kettle", "foundry", "saltworks", "demolition", "circuit", "garden", "acid", "workshop"];
 
     public static Cell[] Create(string name, int width, int height, int seed = 1)
     {
@@ -190,6 +190,38 @@ public static class Scenarios
                 painter.Fill(ElementId.Brine, width / 2 + 2, height * 13 / 16, width / 2 - 2, height / 8);
                 for (int i = 0; i < 6; i++)
                     painter.Fill(ElementId.Iron, width * (2 * i + 1) / 12, height * 12 / 16, Math.Max(3, width / 80), height * 3 / 16);
+                break;
+
+            // From left to right: dust falls into a pond with plants, cement is poured into water behind planks,
+            // molten glass runs into a mould, and a room full of gas has a battery and a broken wire in it.
+            case "workshop":
+                int floor = height * 7 / 8, plank = Math.Max(3, width / 100);
+                painter.Fill(ElementId.Sand, 0, floor, width, height / 8);
+
+                painter.Fill(ElementId.Water, width / 32, floor - height / 32, width * 3 / 16, height * 3 / 32);
+                painter.Fill(ElementId.Dust, width / 16, height / 4, width / 8, height / 8);
+                for (int i = 0; i < 4; i++) painter.Fill(ElementId.Plant, width / 32 + width * i / 18, floor - height / 16, 2, height / 12);
+
+                painter.Fill(ElementId.Wood, width / 4, height * 5 / 8, plank, height / 4);
+                painter.Fill(ElementId.Wood, width * 7 / 16, height * 5 / 8, plank, height / 4);
+                painter.Fill(ElementId.Water, width / 4 + plank, floor - height / 10, width * 3 / 16 - plank, height / 10);
+                painter.Fill(ElementId.Cement, width * 9 / 32, height / 4, width / 8, height / 6);
+
+                painter.Fill(ElementId.Iron, width / 2, height / 4, width / 6, height / 6);
+                painter.Fill(ElementId.Empty, width / 2 + plank, height / 4, width / 6 - 2 * plank, height / 6 - plank);
+                painter.Fill(ElementId.Empty, width * 7 / 12 - 2, height * 5 / 12 - plank, 4, plank);
+                painter.Fill(ElementId.MoltenGlass, width / 2 + plank, height / 4 + 2, width / 6 - 2 * plank, height / 6 - plank - 2);
+                painter.Fill(ElementId.Wall, width / 2, height * 3 / 4, width / 6, height / 8);
+                painter.Fill(ElementId.Empty, width / 2 + plank, height * 3 / 4, width / 6 - 2 * plank, height / 8 - plank);
+
+                int room = width * 23 / 32, roomWidth = width / 4, roomTop = height / 2;
+                painter.Fill(ElementId.Concrete, room, roomTop, roomWidth, floor - roomTop);
+                painter.Fill(ElementId.Empty, room + plank, roomTop + plank, roomWidth - 2 * plank, floor - roomTop - 2 * plank);
+                painter.Fill(ElementId.Glass, room + roomWidth - plank, roomTop + height / 8, plank, height / 8);
+                painter.Replace(ElementId.Empty, ElementId.Gas, room + plank, roomTop + plank, roomWidth - 2 * plank, floor - roomTop - 2 * plank);
+                painter.Fill(ElementId.Battery, room + plank, floor - plank - height / 32, width / 40, height / 32);
+                painter.Fill(ElementId.Switch, room + plank + width / 40, floor - plank - height / 32, width / 32, height / 32, shade: 0);
+                painter.Fill(ElementId.Copper, room + plank + width / 40 + width / 32, floor - plank - height / 64, width / 16, height / 64);
                 break;
 
             default:

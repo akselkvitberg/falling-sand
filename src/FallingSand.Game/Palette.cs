@@ -50,6 +50,13 @@ public static class Palette
         Set(ElementId.Acid, 0xB7E61E, 0xC8F23C);
         Set(ElementId.Plant, 0x2F8F2C, 0x3FA538);
         Set(ElementId.Battery, 0xA8942A, 0xB8A436);
+        Set(ElementId.Glass, 0x7FA9B8, 0x8AB6C4);
+        Set(ElementId.MoltenGlass, 0xFF8A3A, 0xFFA04C);
+        Set(ElementId.Mud, 0x5A4330, 0x654C37);
+        Set(ElementId.Cement, 0xB4B1A6, 0xC2BFB4);
+        Set(ElementId.WetConcrete, 0x7C7B75, 0x86857E);
+        Set(ElementId.Concrete, 0x9A9A96, 0xA3A39F);
+        Set(ElementId.Gas, 0x4C5A3C, 0x586846);
         Set(ElementId.Blast, 0xFFF0B0, 0xFFFFFF);
         return colors;
     }

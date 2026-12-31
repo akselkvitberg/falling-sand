@@ -15,16 +15,15 @@ public static class Shading
     /// <summary>Added light for each step of heat above ambient.</summary>
     public static readonly uint[] Glow = CreateGlow();
 
-    /// <summary>One bit per element id.</summary>
-    public static readonly uint GlowingElements = Bits(m => m.Glows), Conductors = Bits(m => m.IsConductor);
+    /// <summary>One mask per element id: all bits set, or none.</summary>
+    public static readonly uint[] GlowMasks = Masks(m => m.Glows), SparkMasks = Masks(m => m.IsConductor);
 
     public static uint ColorOf(in Cell cell, ReadOnlySpan<uint> palette)
     {
         uint color = palette[cell.PaletteIndex];
         if (cell.Element >= ElementId.Limit) return color;
-        if ((GlowingElements >> cell.Element & 1) != 0) color = Add(color, Glow[Math.Max(cell.Heat >> GlowShift, 0)]);
-        if ((Conductors >> cell.Element & 1) != 0 && Charge.IsLive(cell.Vx)) color = Add(color, Spark);
-        return color;
+        color = Add(color, Glow[Math.Max(cell.Heat >> GlowShift, 0)] & GlowMasks[cell.Element]);
+        return Charge.IsLive(cell.Vx) ? Add(color, Spark & SparkMasks[cell.Element]) : color;
     }
 
     private static uint Add(uint a, uint b)
@@ -48,6 +47,10 @@ public static class Shading
         return glow;
     }
 
-    private static uint Bits(Func<Material, bool> property) =>
-        Materials.All.Where(property).Aggregate(0u, (bits, material) => bits | 1u << material.Id);
+    private static uint[] Masks(Func<Material, bool> property)
+    {
+        var masks = new uint[ElementId.Limit];
+        foreach (Material material in Materials.All.Where(property)) masks[material.Id] = uint.MaxValue;
+        return masks;
+    }
 }

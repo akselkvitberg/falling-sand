@@ -37,8 +37,9 @@ internal readonly partial struct TileShader(
     private const int Boundary = 15;
     private const uint Movable = 1u << 24, Gas = 2u << 24, Liquid = 4u << 24, Powder = 8u << 24;
     private const uint Heavy = 16u << 24, Light = 32u << 24, Thin = 64u << 24, Reactive = 128u << 24, Fluid = Gas | Liquid, Dense = Liquid | Powder;
-    private const int Water = 1, Fire = 6, Ice = 9, Switch = 15, Salt = 19, Brine = 20, Rust = 26;
+    private const int Water = 1, Dust = 5, Fire = 6, Ice = 9, Switch = 15, Salt = 19, Brine = 20, Rust = 26;
     private const int Iron = 27, Blast = 28, Acid = 29, Plant = 30, Battery = 31, FirstInitiator = Iron;
+    private const int Mud = 34, Cement = 35, WetConcrete = 36, Concrete = 37;
     private const int FullCharge = 8, SpentCharge = 4, GrowthCost = 4, DrinkSize = 8, MaxWater = 15, AcidHeat = 960;
     private const int MaxHeat = 20800, ShockSpeed = 10, ShockScatter = 2, SettledSpeed = -16;
     private const int KeepHeat = -32768, FlameHeat = 14080, ConvectionThreshold = 32, AirCapacityShift = 4;
@@ -159,7 +160,7 @@ internal readonly partial struct TileShader(
     {
         int bits = (int)tile[at.Y * TileSize + at.X];
         Grain grain;
-        grain.Element = bits & 31;
+        grain.Element = (bits & 31) | (bits >> 16 & 1) << 5;
         grain.Shade = bits >> 5 & 1;
         grain.Vx = bits << 21 >> 27;
         grain.Vy = bits << 16 >> 27;
@@ -169,7 +170,7 @@ internal readonly partial struct TileShader(
             grain.Settled = 1;
             grain.Vy = 0;
         }
-        grain.Heat = bits >> 16;
+        grain.Heat = bits >> 16 & ~1;
         grain.Traits = Trait(grain.Element, 0);
         return grain;
     }
@@ -177,8 +178,8 @@ internal readonly partial struct TileShader(
     private static void Write(int2 at, Grain grain)
     {
         int speedY = grain.Settled != 0 ? SettledSpeed : grain.Vy;
-        tile[at.Y * TileSize + at.X] = (uint)(grain.Element | grain.Shade << 5
-            | (grain.Vx & 31) << 6 | (speedY & 31) << 11 | grain.Heat << 16);
+        tile[at.Y * TileSize + at.X] = (uint)((grain.Element & 31) | grain.Shade << 5
+            | (grain.Vx & 31) << 6 | (speedY & 31) << 11 | (grain.Heat | grain.Element >> 5) << 16);
     }
 
     private static uint Trait(int element, int word) => traitTable[element * TraitWords.WordsPerElement + word];
@@ -230,9 +231,9 @@ internal readonly partial struct TileShader(
     private static void ExchangeHeat(ref Grain a, ref Grain b)
     {
         int difference = a.Heat - b.Heat;
-        int flow = Hlsl.Abs(difference) * Hlsl.Min(Conductivity(a), Conductivity(b)) >> 8;
-        a.Heat -= Hlsl.Sign(difference) * (b.Element == 0 && a.Element != 0 ? flow >> AirCapacityShift : flow);
-        b.Heat += Hlsl.Sign(difference) * (a.Element == 0 && b.Element != 0 ? flow >> AirCapacityShift : flow);
+        int flow = Hlsl.Abs(difference) * Hlsl.Min(Conductivity(a), Conductivity(b)) >> 8 & ~1;
+        a.Heat -= Hlsl.Sign(difference) * (b.Element == 0 && a.Element != 0 ? flow >> AirCapacityShift & ~1 : flow);
+        b.Heat += Hlsl.Sign(difference) * (a.Element == 0 && b.Element != 0 ? flow >> AirCapacityShift & ~1 : flow);
     }
 
     private void Forces(int2 world, int2 local, int2 wind, uint tick)
@@ -246,7 +247,8 @@ internal readonly partial struct TileShader(
         int noise = Noise(world, tick, 0);
         if (self.Heat != 0)
         {
-            int loss = (Hlsl.Abs(self.Heat) * HighHalf(Trait(self.Element, 2)) >> 16) + ((noise >> 9 & 7) == 0 ? 1 : 0);
+            int loss = ((Hlsl.Abs(self.Heat) * (int)(Trait(self.Element, 2) >> 18) >> 16) + (noise >> 13 & 1)) & ~1;
+            if ((noise >> 9 & 15) == 0) loss += 2;
             self.Heat -= Hlsl.Sign(self.Heat) * loss;
         }
 
@@ -287,14 +289,14 @@ internal readonly partial struct TileShader(
             if (burnHeat > 0 && self.Heat < FlameHeat) self.Heat = Hlsl.Min(self.Heat + burnHeat, FlameHeat);
             if ((noise & (int)(rarities >> 16 & 255)) == 0)
             {
-                becomes = (int)(Trait(self.Element, 2) >> ((noise >> 8 & 1) != 0 ? 5 : 0) & 31);
+                becomes = (int)(Trait(self.Element, 2) >> ((noise >> 8 & 1) != 0 ? 6 : 0) & 63);
                 newHeat = LowHalf(Trait(self.Element, 4));
             }
         }
         else if (self.Heat <= HighHalf(limits) && (noise & (int)(rarities >> 24 & 127)) == 0
             && ((rarities >> 31) == 0 || self.Vy == 0))
         {
-            becomes = (int)(Trait(self.Element, 2) >> 10 & 31);
+            becomes = (int)(Trait(self.Element, 2) >> 12 & 63);
             newHeat = HighHalf(Trait(self.Element, 4));
         }
 
@@ -332,6 +334,11 @@ internal readonly partial struct TileShader(
             bottom.Heat = heat;
         }
 
+        if ((top.Element == Dust && bottom.Element == Water) || (top.Element == Water && bottom.Element == Dust))
+        {
+            Become(ref top, Mud);
+            Become(ref bottom, Mud);
+        }
         if (Is(top, Reactive)) Act(ref top, ref bottom, true, 1, noise);
         if (Is(bottom, Reactive)) Act(ref bottom, ref top, true, -1, noise);
 
@@ -414,15 +421,15 @@ internal readonly partial struct TileShader(
     {
         int element = self.Element;
         uint more = Trait(other.Element, 5);
-        int hotBecomes = (int)(Trait(other.Element, 2) & 31);
+        int hotBecomes = (int)(Trait(other.Element, 2) & 63);
 
         int speed = isVertical ? self.Vy : self.Vx;
-        if (element == Blast || ((Trait(element, 5) >> 17 & 1) != 0 && speed * direction >= ShockSpeed))
+        if (element == Blast || ((Trait(element, 5) >> 18 & 1) != 0 && speed * direction >= ShockSpeed))
         {
             if (element == Blast && hotBecomes == Blast) other.Heat = MaxHeat;
             if ((noise >> 6 & (int)(more >> 8 & 15)) != 0)
             {
-                Become(ref other, (int)(more >> 12 & 31));
+                Become(ref other, (int)(more >> 12 & 63));
                 Throw(ref other, isVertical, speed - direction);
                 Throw(ref self, isVertical, 0);
             }
@@ -453,6 +460,16 @@ internal readonly partial struct TileShader(
                 if ((noise & 7) == 0) Become(ref self, 0);
             }
         }
+        else if (element == Cement)
+        {
+            if (other.Element != Water) return;
+            Become(ref self, WetConcrete);
+            Become(ref other, WetConcrete);
+        }
+        else if (element == WetConcrete)
+        {
+            if (self.Vy == 0 && noise >> 3 == 0) Become(ref self, Concrete);
+        }
         else if (element == Plant) Live(ref self, ref other, isVertical, direction, noise);
         else
         {
@@ -467,14 +484,14 @@ internal readonly partial struct TileShader(
         }
     }
 
-    /// <summary>Plants drink, pass water on to each other, mostly upward, and use it to grow into empty space.</summary>
+    /// <summary>Plants drink from water and mud, pass water on to each other, mostly upward, and use it to grow into empty space.</summary>
     private static void Live(ref Grain plant, ref Grain other, bool isVertical, int direction, int noise)
     {
         bool isUp = isVertical && direction < 0;
-        if (other.Element == Water)
+        if (other.Element == Water || other.Element == Mud)
         {
             if (plant.Vx >= DrinkSize || (noise >> 6 & 15) != 0) return;
-            Become(ref other, 0);
+            Become(ref other, other.Element == Mud ? Dust : 0);
             plant.Vx += DrinkSize;
         }
         else if (other.Element == Plant)

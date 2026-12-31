@@ -114,13 +114,14 @@ public abstract class EditingParity(SolverFactory create)
     [Fact]
     public void Slow_reactions_go_on_in_a_resting_world()
     {
-        const int width = 640, height = 64;
+        const int width = 896, height = 64;
         using var expected = new ReadableSimulation(width, height, 9);
         using ISimulation actual = create(width, height, 9);
         (byte, byte)[] pairs =
         [
             (ElementId.Iron, ElementId.Water), (ElementId.Iron, ElementId.Brine), (ElementId.Salt, ElementId.Ice),
-            (ElementId.Acid, ElementId.Wall), (ElementId.Plant, ElementId.Water),
+            (ElementId.Acid, ElementId.Wall), (ElementId.Plant, ElementId.Water), (ElementId.Plant, ElementId.Mud),
+            (ElementId.WetConcrete, ElementId.WetConcrete),
         ];
         for (int i = 0; i < pairs.Length; i++)
         {
@@ -214,7 +215,7 @@ public abstract class EditingParity(SolverFactory create)
     public void Rendering_is_identical(string scenario)
     {
         const int size = 128;
-        uint[] palette = Enumerable.Range(1, 64).Select(i => (uint)i * 0x01020304).ToArray();
+        uint[] palette = Enumerable.Range(1, 2 * ElementId.Limit).Select(i => (uint)i * 0x01020304).ToArray();
         using var expected = new ReadableSimulation(size, size);
         using ISimulation actual = create(size, size, 1);
         expected.Load(Scenarios.Create(scenario, size, size));
@@ -273,6 +274,7 @@ public class DemolitionParity() : ScenarioParity("demolition");
 public class CircuitParity() : ScenarioParity("circuit");
 public class GardenParity() : ScenarioParity("garden");
 public class AcidParity() : ScenarioParity("acid");
+public class WorkshopParity() : ScenarioParity("workshop");
 public class CpuEditingParity() : EditingParity(Cpu.Create);
 public class GpuEditingParity() : EditingParity(Gpu.Create);
 
@@ -287,7 +289,7 @@ public class PackedCellTests
                     for (sbyte vy = -15; vy <= 15; vy++)
                     {
                         var cell = new Cell(element, shade, heat: (short)(vx * 1000)) { Vx = vx, Vy = vy, Settled = vx == 0 && vy == 0 };
-                        Assert.Equal(cell, PackedCell.Unpack(PackedCell.Pack(cell), cell.Heat));
+                        Assert.Equal(cell, PackedCell.Unpack(PackedCell.Pack(cell), PackedCell.PackHeat(cell)));
                     }
     }
 }

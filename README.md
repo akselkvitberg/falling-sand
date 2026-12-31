@@ -12,7 +12,7 @@ All three follow the same rules and produce **identical worlds, cell for cell**.
 
 Sand, dust and stone pile up, water flows, freezes and boils, oil and wood burn, lava turns to stone in water. Metals conduct heat
 and can be melted and cast, and glow when hot. Batteries send sparks through wires, which heat iron and set off TNT. Plants drink and grow, acid eats, iron rusts,
-salt dissolves, and explosives blow craters and break walls. Every cell has a temperature, and heat drives a simulated
+salt dissolves, sand melts to glass, cement and water set into concrete, gas burns in a flash, and explosives blow craters and break walls. Every cell has a temperature, and heat drives a simulated
 wind that carries dust, steam and flames.
 
 ## Run
@@ -28,7 +28,7 @@ Draw freehand, or drag out lines, frames and blocks; Shift makes them straight o
 the top left corner. Ctrl+Z takes the whole world back to just before your last change, and Ctrl+Y returns. Ctrl+S saves the world to a file and Ctrl+O
 opens one, as does dropping it on the window or starting the game with `--world <file>`. The wind is not saved: the air starts out still.
 
-Changing the solver moves the running world over to it. Good starting points are the scenarios `volcano`, `foundry`, `demolition` and `circuit` (press X and click the red switch). Other settings:
+Changing the solver moves the running world over to it. Good starting points are the scenarios `volcano`, `foundry`, `demolition`, `circuit` and `workshop` (in the last two, press X and click the red switch). Other settings:
 
 ```powershell
 dotnet run --project src/FallingSand.Game -c Release -- --solver gpu --scenario volcano --size 1920x1024 --scale 1
@@ -72,5 +72,5 @@ var world = new ReadableSimulation(640, 384, elements: elements);
 Melting, boiling and burning are numbers too: see `Materials`. For new behaviour, subclass `Powder`, `Liquid`, `Gas` or `MovableElement`. To show new elements in the game, also
 add their colours to `Palette`, a line in `Toolbox`, and pass the set in `Solvers.Create`.
 
-The fast solvers know the elements listed in `Materials`, and all 32 ids that fit in their cells are taken. Changing the numbers of an existing element there
-works in all solvers. A further element needs a larger cell format first (see the performance design). New behaviour and reactions must be ported; the parity tests will tell you when the port is right.
+The fast solvers know the elements listed in `Materials`, with room for 64 ids. Changing the numbers of an existing element there
+works in all solvers, and so does adding one that is only numbers. New behaviour and reactions must be ported; the parity tests will tell you when the port is right.

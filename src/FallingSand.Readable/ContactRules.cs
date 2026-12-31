@@ -4,7 +4,7 @@ namespace FallingSand.Readable;
 
 /// <summary>
 /// What particular elements do to a neighbour: explosions push, break and set off, salt and acid dissolve,
-/// sparks jump, iron rusts and plants grow.
+/// sparks jump, iron rusts, plants grow, dust turns to mud and concrete sets.
 /// </summary>
 public sealed class ContactRules(ElementSet elements)
 {
@@ -31,6 +31,18 @@ public sealed class ContactRules(ElementSet elements)
                 break;
             case ElementId.Salt when isVertical:
                 Dissolve(ref self, ref other, roll);
+                break;
+            case ElementId.Dust when isVertical && other.Element == ElementId.Water:
+                Become(ref self, ElementId.Mud);
+                Become(ref other, ElementId.Mud);
+                break;
+            case ElementId.Cement when other.Element == ElementId.Water:
+                Become(ref self, ElementId.WetConcrete);
+                Become(ref other, ElementId.WetConcrete);
+                break;
+            case ElementId.WetConcrete:
+                // Not in mid-air, so that it can be poured.
+                if (self.Vy == 0 && roll.Sets) Become(ref self, ElementId.Concrete);
                 break;
             case ElementId.Acid:
                 Corrode(ref self, ref other, roll);
@@ -101,14 +113,14 @@ public sealed class ContactRules(ElementSet elements)
             || other.Element is ElementId.Brine or ElementId.Salt && roll.RustsInSalt) Become(ref iron, ElementId.Rust);
     }
 
-    /// <summary>Plants drink, pass water on to each other, mostly upward, and use it to grow into empty space.</summary>
+    /// <summary>Plants drink from water and mud, pass water on to each other, mostly upward, and use it to grow into empty space.</summary>
     private static void Live(ref Cell plant, ref Cell other, bool isVertical, int direction, Roll roll)
     {
         bool isUp = isVertical && direction < 0;
         switch (other.Element)
         {
-            case ElementId.Water when plant.Vx < DrinkSize && roll.Drinks:
-                Become(ref other, ElementId.Empty);
+            case ElementId.Water or ElementId.Mud when plant.Vx < DrinkSize && roll.Drinks:
+                Become(ref other, other.Element == ElementId.Mud ? ElementId.Dust : ElementId.Empty);
                 plant.Vx += DrinkSize;
                 break;
             case ElementId.Plant:

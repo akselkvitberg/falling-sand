@@ -3,7 +3,7 @@ using FallingSand.Core;
 namespace FallingSand.Fast;
 
 /// <summary>
-/// The numbers from <see cref="Materials"/>, rearranged into one 32-entry table per property. The fast
+/// The numbers from <see cref="Materials"/>, rearranged into one 64-entry table per property. The fast
 /// solvers look them up by element id. Properties that need 16 bits are split into two byte tables.
 /// </summary>
 public static class Traits
@@ -23,7 +23,7 @@ public static class Traits
     public static readonly byte[] Flags = Bytes(m => (byte)(
         (m.IsMovable ? Flag.Movable : 0) | (m.Kind == Kind.Gas ? Flag.Gas : 0) | (m.Kind == Kind.Liquid ? Flag.Liquid : 0)
         | (m.Kind == Kind.Powder ? Flag.Powder : 0) | (m.IsHeavy ? Flag.Heavy : 0) | (m.IsLight ? Flag.Light : 0)
-        | (m.IsThin ? Flag.Thin : 0) | (m.Id is ElementId.Salt or >= ElementId.FirstInitiator || m.IsDebris || m.IsConductor ? Flag.Reactive : 0)));
+        | (m.IsThin ? Flag.Thin : 0) | (m.Id is ElementId.Salt or ElementId.Cement or ElementId.WetConcrete or >= ElementId.FirstInitiator and <= ElementId.Battery || m.IsDebris || m.IsConductor ? Flag.Reactive : 0)));
 
     public static readonly byte[] TerminalSpeed = Bytes(m => m.TerminalSpeed);
     public static readonly byte[] SinkSpeed = Bytes(m => m.SinkSpeed);
