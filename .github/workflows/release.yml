@@ -1,0 +1,91 @@
+name: Release
+
+# Push a tag such as v1.2.0 to build and publish a release. A tag such as v1.2.0-beta.1 makes a prerelease.
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.rid }}
+    # Native AOT cannot compile for another operating system, so each build runs on its own.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { os: windows-2025, rid: win-x64 }
+          - { os: ubuntu-24.04, rid: linux-x64 }
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGE: FallingSand-${{ github.ref_name }}-${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev libx11-6
+
+      - name: Publish
+        run: dotnet publish src/FallingSand.Game -c Release -r ${{ matrix.rid }} -p:Version="${GITHUB_REF_NAME#v}" -o "$PACKAGE"
+
+      - name: Check that it runs
+        run: |
+          "./$PACKAGE/FallingSand.Game" --solver cpu --scenario volcano --snapshots snapshots
+          ls snapshots/*.png
+
+      # Without a graphics card DirectX runs on the processor. The solvers must agree, so the pictures must be equal.
+      - name: Check the GPU solver
+        if: runner.os == 'Windows'
+        run: |
+          "./$PACKAGE/FallingSand.Game" --solver gpu --scenario volcano --snapshots snapshots-gpu
+          diff -r snapshots snapshots-gpu
+
+      - name: Pack for Windows
+        if: runner.os == 'Windows'
+        run: |
+          rm -f "$PACKAGE"/*.pdb
+          7z a "$PACKAGE.zip" "$PACKAGE"
+
+      - name: Pack for Linux
+        if: runner.os == 'Linux'
+        run: |
+          rm -f "$PACKAGE"/*.dbg "$PACKAGE"/*.pdb
+          tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.rid }}
+          path: |
+            *.zip
+            *.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Create release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          options=(--verify-tag --generate-notes --title "Falling sand $GITHUB_REF_NAME")
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then options+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" packages/* "${options[@]}"

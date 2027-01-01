@@ -44,7 +44,21 @@ dotnet run --project tests/FallingSand.Tests -c Release
 dotnet run --project src/FallingSand.Benchmarks -c Release
 ```
 
-Needs Windows, the .NET 11 SDK, a processor with AVX2 and a DirectX 12 GPU.
+Needs the .NET 11 SDK and a processor with AVX2. The GPU solver, the tests and the benchmarks also need Windows and a DirectX 12 GPU.
+On Linux the game runs without the GPU solver, and the file dialogs use `zenity` or `kdialog`.
+
+## Release
+
+Pushing a version tag builds native programs for Windows and Linux (x64), which run without .NET, and publishes them as a GitHub release.
+A tag with a suffix, such as `v1.0.0-beta.1`, becomes a prerelease.
+
+```powershell
+git tag v1.0.0
+```
+
+```powershell
+git push origin v1.0.0
+```
 
 ## Documents
 
