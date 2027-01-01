@@ -17,7 +17,6 @@ public sealed class GameWindow : IDisposable
     private const int PanelWidth = 308, PanelHeight = 937, Margin = 10, RowHeight = 21, Gap = 2, HeadingHeight = 19;
 
     private static readonly string[] ViewNames = Enum.GetNames<View>();
-    private static readonly string[] SolverTitles = ["Readable", "CPU", "GPU"];
 
     private static readonly string[] ShapeNames = Enum.GetNames<Shape>();
     private static readonly TimeSpan MessageTime = TimeSpan.FromSeconds(5);
@@ -510,7 +509,7 @@ public sealed class GameWindow : IDisposable
         NextRow();
 
         Heading("Solver");
-        int solver = _ui.Choice(Row(), SolverTitles, _solver, "Who does the work. The world stays the same.  Key: Tab");
+        int solver = _ui.Choice(Row(), Solvers.Titles, _solver, "Who does the work. The world stays the same.  Key: Tab");
         if (solver >= 0 && solver != _solver) SwitchSolver(solver);
         NextRow();
 

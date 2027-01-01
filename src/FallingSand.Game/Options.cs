@@ -22,7 +22,7 @@ public sealed record Options
     public static readonly string Help = $"""
         Falling sand
 
-          --solver readable|cpu|gpu     (default cpu)
+          --solver {string.Join("|", Solvers.Names)}     (default cpu)
           --scenario {string.Join("|", ScenarioHints.Names)}
           --world <file>                a saved world, instead of a scenario
           --size 640x384                both multiples of 64

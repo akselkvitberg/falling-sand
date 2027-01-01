@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using ComputeSharp;
 using FallingSand.Core;
@@ -16,9 +17,12 @@ public sealed unsafe class GpuSimulation : ISimulation
     /// <summary>Rows that one thread turns into pixels at a time.</summary>
     private const int RowsPerStripe = 128;
 
+    private const string TrimmingIsSafe = "ComputeSharp reads the fields of the element types. They are uint, int, int2 and int4, and the last two are kept.";
+
     private static readonly Lock ShaderLoading = new();
 
     /// <summary>One kind of cell data: its two buffers in video memory and its copy in system memory.</summary>
+    [method: UnconditionalSuppressMessage("Trimming", "IL2026", Justification = TrimmingIsSafe)]
     private sealed class Plane<T>(GraphicsDevice device, int cells) : IDisposable where T : unmanaged
     {
         private readonly UploadBuffer<uint> _upload = device.AllocateUploadBuffer<uint>(cells / 2);
@@ -74,6 +78,9 @@ public sealed unsafe class GpuSimulation : ISimulation
     private readonly ReadWriteBuffer<int2> _winds;
     private bool _deviceIsCurrent;
 
+    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(int2))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(int4))]
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = TrimmingIsSafe)]
     public GpuSimulation(int width, int height, uint seed = 1, GraphicsDevice? device = null)
     {
         if (width <= 0 || width % AirRules.CellSize != 0 || height <= 0 || height % AirRules.CellSize != 0)

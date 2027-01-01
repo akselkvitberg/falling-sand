@@ -1,17 +1,22 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <!-- The GPU solver needs DirectX, so it is left out everywhere but on Windows. -->
+    <TargetFramework Condition="$([MSBuild]::IsOSPlatform('Windows'))">net11.0-windows</TargetFramework>
+    <TargetFramework Condition="!$([MSBuild]::IsOSPlatform('Windows'))">net11.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <PublishAot>true</PublishAot>
+    <!-- Includes AVX2, which the fast CPU solver needs. -->
+    <IlcInstructionSet>x86-64-v3</IlcInstructionSet>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="../FallingSand.Core/FallingSand.Core.csproj" />
     <ProjectReference Include="../FallingSand.Readable/FallingSand.Readable.csproj" />
     <ProjectReference Include="../FallingSand.Fast/FallingSand.Fast.csproj" />
-    <ProjectReference Include="../FallingSand.Fast.Gpu/FallingSand.Fast.Gpu.csproj" />
+    <ProjectReference Include="../FallingSand.Fast.Gpu/FallingSand.Fast.Gpu.csproj" Condition="'$(TargetFramework)' == 'net11.0-windows'" />
   </ItemGroup>
 
   <ItemGroup>

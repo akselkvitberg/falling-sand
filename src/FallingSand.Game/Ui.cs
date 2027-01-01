@@ -9,7 +9,15 @@ namespace FallingSand.Game;
 public sealed class Ui : IDisposable
 {
     private const int FontSize = 17;
-    private const string FontFile = @"C:\Windows\Fonts\segoeui.ttf";
+
+    /// <summary>The first one that exists is used: Windows, Debian and Ubuntu, Fedora, Arch.</summary>
+    private static readonly string[] FontFiles =
+    [
+        @"C:\Windows\Fonts\segoeui.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    ];
 
     private static readonly Color Face = new(46, 50, 60, 255), HoverFace = new(62, 68, 82, 255);
     private static readonly Color SelectedFace = new(48, 98, 160, 255);
@@ -18,12 +26,14 @@ public sealed class Ui : IDisposable
     /// <summary>Latin letters and signs, among them the degree sign.</summary>
     private static readonly int[] Characters = [.. Enumerable.Range(32, 95), .. Enumerable.Range(160, 96)];
 
-    private readonly bool _ownsFont = File.Exists(FontFile);
+    private readonly bool _ownsFont;
     private readonly Font _font;
 
     public Ui()
     {
-        _font = _ownsFont ? Raylib.LoadFontEx(FontFile, FontSize, Characters, Characters.Length) : Raylib.GetFontDefault();
+        string? file = FontFiles.FirstOrDefault(File.Exists);
+        _ownsFont = file is not null;
+        _font = file is not null ? Raylib.LoadFontEx(file, FontSize, Characters, Characters.Length) : Raylib.GetFontDefault();
     }
 
     /// <summary>While set, widgets ignore the mouse. Used for everything behind an open list.</summary>
