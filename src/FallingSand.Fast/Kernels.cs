@@ -128,7 +128,8 @@ internal static unsafe partial class Kernels
 
             V wanders = active & isLight & IsZero(noise & N(7 << 12));
             vx += wanders & ConditionalSelect(noise >> 15, N(2), N(-2));
-            cell = Rebuild(cell, Min(Max(vx, N(-15)), N(15)), vy);
+            // Only where something moves: clones keep a number in Vx that the limits would change.
+            cell = ConditionalSelect(active, Rebuild(cell, Min(Max(vx, N(-15)), N(15)), vy), cell);
         }
 
         if (charged != V.Zero) FadeCharge(ref cell, ref heat, ids, charged);

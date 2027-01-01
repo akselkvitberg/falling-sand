@@ -14,15 +14,18 @@ public sealed class GameWindow : IDisposable
     /// <summary>If a solver cannot keep up, the world slows down instead of the user interface.</summary>
     private const double SimulationBudgetMs = 13;
 
-    private const int PanelWidth = 308, PanelHeight = 937, Margin = 10, RowHeight = 21, Gap = 2, HeadingHeight = 19;
+    private const int PanelWidth = 308, PanelHeight = 640, Margin = 10, RowHeight = 21, Gap = 2, HeadingHeight = 19;
 
     private static readonly string[] ViewNames = Enum.GetNames<View>();
 
-    private static readonly string[] ShapeNames = Enum.GetNames<Shape>();
+    private static readonly string[] ShapeNames = Enum.GetNames<Shape>(), BrushNames = Enum.GetNames<BrushKind>();
+
+    /// <summary>The longest group has this many tools, and a search shows no more.</summary>
+    private static readonly int MenuRows = Toolbox.Groups.Max(g => g.Tools.Length);
     private static readonly TimeSpan MessageTime = TimeSpan.FromSeconds(5);
 
     /// <summary>A shape that is being dragged out. It is drawn when the button is released.</summary>
-    private sealed record Drag((int X, int Y) From, Tool Tool, MouseButton Button);
+    private sealed record Drag((int X, int Y) From, Shape Shape, MouseButton Button);
 
     private readonly Options _options;
     private readonly Random _random = new();
@@ -47,17 +50,25 @@ public sealed class GameWindow : IDisposable
     private bool _quit;
     private int _solver;
     private string _scenario;
-    private Tool _tool = Toolbox.All[0];
+    private Tool _left = Toolbox.For(ElementId.Sand)!, _right = Toolbox.Eraser;
+    private ToolGroup _group = Toolbox.GroupOf(Toolbox.For(ElementId.Sand)!);
+
+    /// <summary>What has been typed to find a tool, or null while the menu shows a group.</summary>
+    private string? _search;
+    private DrawMode _mode;
+    private readonly CellBrush _cellBrush;
     private Tool _fan = Toolbox.Fans[0];
     private (int X, int Y) _windDirection;
     private short[] _pressure = [];
     private View _view;
-    private int _brushRadius = 8;
+    private Brush _brush = 8;
     private int _ticksPerFrame;
     private bool _paused;
     private bool _showStatus = true;
     private bool _listIsOpen;
-    private bool _isPainting;
+
+    /// <summary>The button that is being held down to draw freehand.</summary>
+    private MouseButton? _strokeButton;
     private double _msPerTick;
     private int _ticksLastFrame;
     private (int X, int Y) _lastCell;
@@ -65,6 +76,7 @@ public sealed class GameWindow : IDisposable
     public GameWindow(Options options)
     {
         _options = options;
+        _cellBrush = new CellBrush(_random);
         _ticksPerFrame = options.TicksPerFrame;
         _view = options.View;
         _solver = Array.IndexOf(Solvers.Names, options.Solver);
@@ -118,50 +130,115 @@ public sealed class GameWindow : IDisposable
         }
     }
 
+    private static bool IsHeld(KeyboardKey left, KeyboardKey right) => Raylib.IsKeyDown(left) || Raylib.IsKeyDown(right);
+    private static bool IsControlHeld => IsHeld(KeyboardKey.LeftControl, KeyboardKey.RightControl);
+    private static bool IsShiftHeld => IsHeld(KeyboardKey.LeftShift, KeyboardKey.RightShift);
+    private static bool IsAltHeld => IsHeld(KeyboardKey.LeftAlt, KeyboardKey.RightAlt);
+
+    /// <summary>The same keys as in The Powder Toy, as far as it has them.</summary>
     private void HandleKeys()
     {
+        ResizeBrush();
+        if (_search is not null)
+        {
+            Type();
+            return;
+        }
+
         if (Raylib.IsKeyPressed(KeyboardKey.Escape))
         {
             if (_drag is null) _quit = true;
             _drag = null;
         }
-        if (Raylib.IsKeyDown(KeyboardKey.LeftControl) || Raylib.IsKeyDown(KeyboardKey.RightControl))
+        if (IsControlHeld)
         {
             if (Raylib.IsKeyPressed(KeyboardKey.Z)) Undo();
             if (Raylib.IsKeyPressed(KeyboardKey.Y)) Redo();
             if (Raylib.IsKeyPressed(KeyboardKey.S)) AskWhereToSave();
             if (Raylib.IsKeyPressed(KeyboardKey.O)) AskWhatToOpen();
+            if (Raylib.IsKeyPressed(KeyboardKey.Equal)) CellBrush.ClearSparks(_world);
             return;
         }
 
-        foreach (Tool tool in Toolbox.All)
-            if (tool.Key != KeyboardKey.Null && Raylib.IsKeyPressed(tool.Key)) Select(tool);
-
+        if (Raylib.IsKeyPressed(KeyboardKey.E)) StartSearch();
+        if (Raylib.IsKeyPressed(KeyboardKey.X)) Select(Toolbox.FlipSwitch, MouseButton.Left);
+        if (Raylib.IsKeyPressed(KeyboardKey.Tab)) _brush = _brush with { Kind = (BrushKind)(((int)_brush.Kind + 1) % BrushNames.Length) };
+        if (Raylib.IsKeyPressed(KeyboardKey.Insert)) ToggleReplace();
+        if (Raylib.IsKeyPressed(KeyboardKey.Equal)) _world.Load(SavedWorld.Of(_world).Cells); // Loading leaves the air still.
         if (Raylib.IsKeyPressed(KeyboardKey.Space)) _paused = !_paused;
-        if (Raylib.IsKeyPressed(KeyboardKey.Period) && _paused) _world.Step();
+        if (Raylib.IsKeyPressed(KeyboardKey.F)) StepOnce();
         if (Raylib.IsKeyPressed(KeyboardKey.H)) _showStatus = !_showStatus;
-        if (Raylib.IsKeyPressed(KeyboardKey.L)) SelectShape((Shape)(((int)_shape + 1) % ShapeNames.Length));
-        if (Raylib.IsKeyPressed(KeyboardKey.V)) _view = (View)(((int)_view + 1) % ViewNames.Length);
+        for (int i = 0; i < ViewNames.Length; i++)
+            if (Raylib.IsKeyPressed(KeyboardKey.One + i)) _view = (View)i;
         if (Raylib.IsKeyPressed(KeyboardKey.Up)) ChangeSpeed(faster: true);
         if (Raylib.IsKeyPressed(KeyboardKey.Down)) ChangeSpeed(faster: false);
         if (Raylib.IsKeyPressed(KeyboardKey.C)) LoadScenario(ScenarioHints.Empty);
         if (Raylib.IsKeyPressed(KeyboardKey.R)) Restart();
         if (Raylib.IsKeyPressed(KeyboardKey.N))
             LoadScenario(ScenarioHints.Names[(Array.IndexOf(ScenarioHints.Names, _scenario) + 1) % ScenarioHints.Names.Length]);
-        if (Raylib.IsKeyPressed(KeyboardKey.Tab)) SwitchSolver((_solver + 1) % Solvers.Names.Length);
-
-        _brushRadius = Math.Clamp(_brushRadius + Math.Sign(Raylib.GetMouseWheelMove()) * 2, 0, 60);
+        if (Raylib.IsKeyPressed(KeyboardKey.F5)) SwitchSolver((_solver + 1) % Solvers.Names.Length);
     }
 
-    /// <summary>Picks a tool. A fan that was picked already turns instead.</summary>
-    private void Select(Tool tool)
+    /// <summary>The wheel changes the whole brush, or with Shift only its width and with Ctrl its height.</summary>
+    private void ResizeBrush()
+    {
+        int notches = Math.Sign(Raylib.GetMouseWheelMove());
+        if (notches != 0) _brush = _brush.Grow(IsControlHeld && !IsShiftHeld ? 0 : notches, IsShiftHeld && !IsControlHeld ? 0 : notches);
+        if (_search is not null) return;
+        int step = IsAltHeld ? 1 : 5;
+        if (Raylib.IsKeyPressed(KeyboardKey.LeftBracket)) _brush = _brush.Grow(-step, -step);
+        if (Raylib.IsKeyPressed(KeyboardKey.RightBracket)) _brush = _brush.Grow(step, step);
+    }
+
+    private void StartSearch()
+    {
+        _search = "";
+        while (Raylib.GetCharPressed() != 0) { } // The key that started it is not part of the text.
+    }
+
+    private void Type()
+    {
+        for (int letter = Raylib.GetCharPressed(); letter != 0; letter = Raylib.GetCharPressed())
+            if (letter is >= ' ' and < 127 && _search!.Length < 16) _search += (char)letter;
+        if (_search != "" && (Raylib.IsKeyPressed(KeyboardKey.Backspace) || Raylib.IsKeyPressedRepeat(KeyboardKey.Backspace))) _search = _search![..^1];
+        if (Raylib.IsKeyPressed(KeyboardKey.Escape)) _search = null;
+        else if ((Raylib.IsKeyPressed(KeyboardKey.Enter) || Raylib.IsKeyPressed(KeyboardKey.KpEnter)) && Toolbox.Search(_search!) is [var first, ..])
+            Select(first, MouseButton.Left);
+    }
+
+    private void StepOnce()
+    {
+        _paused = true;
+        _world.Step();
+    }
+
+    private void ToggleReplace() => _mode = _mode == DrawMode.Normal ? DrawMode.Replace : DrawMode.Normal;
+
+    private Tool ToolOn(MouseButton button) => button == MouseButton.Right ? _right : _left;
+
+    /// <summary>Puts a tool on a mouse button. A fan that is there already turns instead.</summary>
+    private void Select(Tool tool, MouseButton button)
     {
         if (Toolbox.Fans.Contains(tool))
         {
-            if (_tool == _fan) _fan = Toolbox.Fans[(Array.IndexOf(Toolbox.Fans, _fan) + 1) % Toolbox.Fans.Length];
-            tool = _fan;
+            if (ToolOn(button) == _fan) tool = Toolbox.Fans[(Array.IndexOf(Toolbox.Fans, _fan) + 1) % Toolbox.Fans.Length];
+            else if (tool == Toolbox.Fans[0]) tool = _fan;
         }
-        _tool = tool;
+        Put(tool, button);
+    }
+
+    private void Put(Tool tool, MouseButton button)
+    {
+        if (Toolbox.Fans.Contains(tool))
+        {
+            if (_left == _fan) _left = tool;
+            if (_right == _fan) _right = tool;
+            _fan = tool;
+        }
+        if (button == MouseButton.Right) _right = tool;
+        else _left = tool;
+        _group = Toolbox.GroupOf(tool);
+        _search = null;
     }
 
     private void ChangeSpeed(bool faster) =>
@@ -224,7 +301,7 @@ public sealed class GameWindow : IDisposable
     private unsafe void StartDialog(bool save, string suggestion)
     {
         _drag = null;
-        _isPainting = false;
+        _strokeButton = null;
         _dialog = FileDialogs.Ask(save, (nint)Raylib.GetWindowHandle(), suggestion);
     }
 
@@ -316,81 +393,99 @@ public sealed class GameWindow : IDisposable
             else if (!Raylib.IsMouseButtonDown(drag.Button))
             {
                 _history.Add(Now());
-                Paint(_shape, drag.From, EndOf(drag, cell), drag.Tool);
+                Paint(drag.Shape, drag.From, EndOf(drag, cell), drag.Button);
                 _drag = null;
             }
             return;
         }
 
         // A stroke must start in the world, so that clicks in the panel never paint.
+        if (IsInWorld(mouse) && !_listIsOpen && (Raylib.IsMouseButtonPressed(MouseButton.Middle) || left && IsAltHeld))
+        {
+            _strokeButton = null;
+            if (Toolbox.For(_world[cell.X, cell.Y].Element) is { } sampled) Put(sampled, MouseButton.Left);
+            return;
+        }
         if (left || right)
         {
-            _isPainting = false;
+            _strokeButton = null;
             if (!IsInWorld(mouse) || _listIsOpen) return;
-            Tool tool = right ? Toolbox.Eraser : _tool;
-            if (tool.FlipsSwitches)
+            _search = null;
+            MouseButton button = left ? MouseButton.Left : MouseButton.Right;
+            if (ToolOn(button).FlipsSwitches)
             {
                 Moment before = Now();
-                if (Switches.Flip(_world, cell.X, cell.Y, _brushRadius)) _history.Add(before);
+                if (Switches.Flip(_world, cell.X, cell.Y, Math.Max(_brush.RadiusX, _brush.RadiusY))) _history.Add(before);
                 return;
             }
-            if (_shape != Shape.Brush)
+            Shape shape = (IsControlHeld, IsShiftHeld) switch
             {
-                _drag = new Drag(cell, tool, right ? MouseButton.Right : MouseButton.Left);
+                (true, true) => Shape.Fill,
+                (true, false) => Shape.Block,
+                (false, true) => Shape.Line,
+                _ => _shape,
+            };
+            if (shape is not (Shape.Brush or Shape.Fill))
+            {
+                _drag = new Drag(cell, shape, button);
                 return;
             }
             _history.Add(Now());
-            _isPainting = true;
+            if (shape == Shape.Fill)
+            {
+                Paint(shape, cell, cell, button);
+                return;
+            }
+            _strokeButton = button;
             _lastCell = cell;
             _windDirection = default;
         }
 
-        bool erase = Raylib.IsMouseButtonDown(MouseButton.Right);
-        if (!erase && !Raylib.IsMouseButtonDown(MouseButton.Left)) _isPainting = false;
-        if (!_isPainting) return;
+        if (_strokeButton is not { } held) return;
+        if (!Raylib.IsMouseButtonDown(held))
+        {
+            _strokeButton = null;
+            return;
+        }
 
         // The wind keeps blowing the same way while the mouse is held still.
         if (cell != _lastCell) _windDirection = (cell.X - _lastCell.X, cell.Y - _lastCell.Y);
 
         // From where the mouse was in the last frame, so that quick strokes have no gaps.
-        if (erase || !_tool.FlipsSwitches) Paint(Shape.Brush, _lastCell, cell, erase ? Toolbox.Eraser : _tool);
+        Paint(Shape.Brush, _lastCell, cell, held, strength: IsShiftHeld ? 10 : IsControlHeld ? 0.1 : 1);
         _lastCell = cell;
     }
 
     private (int X, int Y) CellAt(Vector2 mouse) => ((int)MathF.Floor(mouse.X / _scale), (int)MathF.Floor(mouse.Y / _scale));
 
     private (int X, int Y) EndOf(Drag drag, (int X, int Y) mouse) =>
-        Raylib.IsKeyDown(KeyboardKey.LeftShift) || Raylib.IsKeyDown(KeyboardKey.RightShift) ? Shapes.Snap(_shape, drag.From, mouse) : mouse;
+        IsAltHeld ? Shapes.Snap(drag.Shape, drag.From, mouse) : mouse;
 
     private bool IsInWorld(Vector2 mouse) => mouse.X >= 0 && mouse.X < _worldWidth && mouse.Y >= 0 && mouse.Y < _worldHeight;
 
-    private void Paint(Shape shape, (int X, int Y) from, (int X, int Y) to, Tool tool)
+    private void Paint(Shape shape, (int X, int Y) from, (int X, int Y) to, MouseButton button, double strength = 1)
     {
+        Tool tool = ToolOn(button), other = ToolOn(button == MouseButton.Left ? MouseButton.Right : MouseButton.Left);
+        byte? only = _mode == DrawMode.Replace && other.PlacesElement ? other.Element : null;
+        IEnumerable<(int X, int Y)> cells;
+        if (shape == Shape.Fill)
+        {
+            if (from.X < 0 || from.X >= _world.Width || from.Y < 0 || from.Y >= _world.Height) return;
+            byte element = _world[from.X, from.Y].Element;
+            cells = Shapes.Connected(from, _world.Width, _world.Height, (x, y) => _world[x, y].Element == element);
+            only ??= element;
+        }
+        else cells = Shapes.Cells(shape, from, to, _brush, _world.Width, _world.Height);
+
         if (tool.ActsOnAir)
         {
             (int X, int Y) direction = shape == Shape.Brush ? _windDirection : (to.X - from.X, to.Y - from.Y);
-            _world.PushAir(AirBrush.Pushes(tool, Shapes.Cells(shape, from, to, _brushRadius, _world.Width, _world.Height), direction));
-            return;
+            (int X, int Y) center = shape == Shape.Brush ? to : ((from.X + to.X) / 2, (from.Y + to.Y) / 2);
+            _world.PushAir(AirBrush.Pushes(tool, cells, direction, center, strength));
         }
-
-        // Loose material goes into free cells only; solids and the eraser cover everything.
-        // The brush scatters it, except when it is hot: thinly spread lava would freeze at once.
-        Core.Material material = Materials.Get(tool.Element);
-        bool isLoose = material.IsMovable, isScattered = shape == Shape.Brush && isLoose && material.InitialHeat <= 0;
-        foreach ((int x, int y) in Shapes.Cells(shape, from, to, _brushRadius, _world.Width, _world.Height))
-        {
-            if (tool.HeatChange != 0)
-            {
-                Cell cell = _world[x, y];
-                cell.Heat = (short)Math.Clamp(cell.Heat + tool.HeatChange, Heat.Min, Heat.Max);
-                _world[x, y] = cell;
-                continue;
-            }
-            if (isLoose && !_world[x, y].IsEmpty || isScattered && _random.Next(4) != 0) continue;
-            // New switches are closed, so that a new circuit works at once.
-            _world[x, y] = Materials.NewCell(tool.Element, tool.Element == ElementId.Switch ? 1 : _random.Next(2));
-        }
+        else _cellBrush.Apply(_world, cells, tool, only, isScattered: shape == Shape.Brush, strength);
     }
+
     private void Simulate()
     {
         long start = Stopwatch.GetTimestamp();
@@ -422,7 +517,7 @@ public sealed class GameWindow : IDisposable
         Vector2 mouse = Raylib.GetMousePosition();
         Raylib.BeginScissorMode(0, 0, _worldWidth, _worldHeight);
         if (_drag is not null) DrawDrag(_drag, CellAt(mouse));
-        else if (IsInWorld(mouse) && _shape != Shape.Block) Raylib.DrawCircleLinesV(mouse, Math.Max(1, _brushRadius * _scale), Color.LightGray);
+        else if (IsInWorld(mouse) && _shape is not (Shape.Block or Shape.Fill)) DrawBrush(mouse);
         Raylib.EndScissorMode();
 
         _ui.BeginFrame();
@@ -449,23 +544,50 @@ public sealed class GameWindow : IDisposable
         return $"{text}    {Math.Abs(to.X - _drag.From.X) + 1} x {Math.Abs(to.Y - _drag.From.Y) + 1}";
     }
 
+    private void DrawBrush(Vector2 mouse)
+    {
+        float x = Math.Max(1, (_brush.RadiusX + 0.5f) * _scale), y = Math.Max(1, (_brush.RadiusY + 0.5f) * _scale);
+        switch (_brush.Kind)
+        {
+            case BrushKind.Circle:
+                Raylib.DrawEllipseLines((int)mouse.X, (int)mouse.Y, x, y, Color.LightGray);
+                break;
+            case BrushKind.Square:
+                Raylib.DrawRectangleLinesEx(new Rectangle(mouse.X - x, mouse.Y - y, 2 * x, 2 * y), 1, Color.LightGray);
+                break;
+            default:
+                Raylib.DrawTriangleLines(mouse + new Vector2(0, -y), mouse + new Vector2(-x, y), mouse + new Vector2(x, y), Color.LightGray);
+                break;
+        }
+    }
+
     /// <summary>Shows where the shape will go.</summary>
     private void DrawDrag(Drag drag, (int X, int Y) mouse)
     {
         var color = new Color(255, 255, 255, 110);
         (int X, int Y) to = EndOf(drag, mouse);
-        float thickness = (2 * _brushRadius + 1) * _scale;
-        if (_shape == Shape.Line)
+        if (drag.Shape == Shape.Line)
         {
             var half = new Vector2(0.5f);
+            float thickness = (_brush.RadiusX + _brush.RadiusY + 1) * _scale;
             Raylib.DrawLineEx((new Vector2(drag.From.X, drag.From.Y) + half) * _scale, (new Vector2(to.X, to.Y) + half) * _scale, thickness, color);
             return;
         }
-        int margin = _shape == Shape.Frame ? _brushRadius : 0;
-        float width = Math.Abs(to.X - drag.From.X) + 1 + 2 * margin, height = Math.Abs(to.Y - drag.From.Y) + 1 + 2 * margin;
-        var area = new Rectangle((Math.Min(drag.From.X, to.X) - margin) * _scale, (Math.Min(drag.From.Y, to.Y) - margin) * _scale, width * _scale, height * _scale);
-        if (_shape == Shape.Block || 2 * thickness >= Math.Min(area.Width, area.Height)) Raylib.DrawRectangleRec(area, color);
-        else Raylib.DrawRectangleLinesEx(area, thickness, color);
+        bool isFrame = drag.Shape == Shape.Frame;
+        int marginX = isFrame ? _brush.RadiusX : 0, marginY = isFrame ? _brush.RadiusY : 0;
+        int left = Math.Min(drag.From.X, to.X) - marginX, top = Math.Min(drag.From.Y, to.Y) - marginY;
+        int width = Math.Abs(to.X - drag.From.X) + 1 + 2 * marginX, height = Math.Abs(to.Y - drag.From.Y) + 1 + 2 * marginY;
+        int sideX = 2 * marginX + 1, sideY = 2 * marginY + 1;
+        void Box(int x, int y, int w, int h) => Raylib.DrawRectangle(x * _scale, y * _scale, w * _scale, h * _scale, color);
+        if (!isFrame || 2 * sideX >= width || 2 * sideY >= height)
+        {
+            Box(left, top, width, height);
+            return;
+        }
+        Box(left, top, width, sideY);
+        Box(left, top + height - sideY, width, sideY);
+        Box(left, top + sideY, sideX, height - 2 * sideY);
+        Box(left + width - sideX, top + sideY, sideX, height - 2 * sideY);
     }
 
     private void DrawPanel()
@@ -495,7 +617,7 @@ public sealed class GameWindow : IDisposable
         NextRow();
         if (_ui.Button(Row(0, third), "Slower", "Fewer ticks per frame.  Key: Down")) ChangeSpeed(faster: false);
         if (_ui.Button(Row(third + 4, third), "Faster", "More ticks per frame.  Key: Up")) ChangeSpeed(faster: true);
-        if (_ui.Button(Row(2 * (third + 4), third), "Step", "One tick, while paused.", key: ".") && _paused) _world.Step();
+        if (_ui.Button(Row(2 * (third + 4), third), "Step", "Pause, and go on by one tick at a time.", key: "F")) StepOnce();
         NextRow();
         if (_ui.Button(Row(0, quarter), "Save", "Save the world to a file.  Key: Ctrl+S")) AskWhereToSave();
         if (_ui.Button(Row(quarter + 4, quarter), "Open", "Open a saved world. You can also drop a file on the window.  Key: Ctrl+O")) AskWhatToOpen();
@@ -504,43 +626,65 @@ public sealed class GameWindow : IDisposable
         NextRow();
 
         Heading("View");
-        int view = _ui.Choice(Row(), ViewNames, (int)_view, "What the picture shows.  Key: V");
+        int view = _ui.Choice(Row(), ViewNames, (int)_view, "What the picture shows.  Keys: 1 to 4");
         if (view >= 0) _view = (View)view;
         NextRow();
 
         Heading("Solver");
-        int solver = _ui.Choice(Row(), Solvers.Titles, _solver, "Who does the work. The world stays the same.  Key: Tab");
+        int solver = _ui.Choice(Row(), Solvers.Titles, _solver, "Who does the work. The world stays the same.  Key: F5");
         if (solver >= 0 && solver != _solver) SwitchSolver(solver);
         NextRow();
 
         Heading("Draw with");
-        int shape = _ui.Choice(Row(), ShapeNames, (int)_shape, "Drag out a line, frame or block. Hold Shift for straight lines and squares.  Key: L");
+        int shape = _ui.Choice(Row(), ShapeNames, (int)_shape,
+            "Or hold a key while you start: Shift for a line, Ctrl for a block, both to fill. Alt keeps lines straight.");
         if (shape >= 0) SelectShape((Shape)shape);
         NextRow();
 
-        foreach (ToolGroup group in Toolbox.Groups)
-        {
-            Heading(group.Name);
-            const float half = (width - 4) / 2f;
-            for (int i = 0; i < group.Tools.Length; i++)
-            {
-                Tool tool = Toolbox.Fans.Contains(group.Tools[i]) ? _fan : group.Tools[i];
-                uint swatch = tool switch
-                {
-                    { HeatChange: > 0 } => Palette.Rgb(230, 60, 40),
-                    { HeatChange: < 0 } => Palette.Rgb(70, 140, 240),
-                    { Pressure: > 0 } => Palette.Rgb(240, 170, 60),
-                    { Pressure: < 0 } => Palette.Rgb(90, 80, 200),
-                    { MakesWind: true } => Palette.Rgb(110, 200, 130),
-                    _ => Palette.Colors[tool.Element * 2 + 1],
-                };
-                if (_ui.Button(Row(i % 2 * (half + 4), half), tool.Name, tool.Hint, tool == _tool, swatch, tool.KeyName)) Select(tool);
-                if (i % 2 == 1 || i == group.Tools.Length - 1) NextRow();
-            }
-        }
+        Heading("Brush");
+        int kind = _ui.Choice(Row(0, 3 * quarter + 8), BrushNames, (int)_brush.Kind,
+            "Size: mouse wheel, with Shift only the width, with Ctrl only the height.  Key: Tab");
+        if (kind >= 0) _brush = _brush with { Kind = (BrushKind)kind };
+        if (_ui.Button(Row(3 * (quarter + 4), quarter), "Replace", "Change nothing but the element on the other mouse button.  Key: Insert", _mode == DrawMode.Replace)) ToggleReplace();
+        NextRow();
+
+        DrawMenu(left, y, width);
 
         _ui.IsBlocked = false;
         if (wasOpen) DrawScenarioList(list);
+    }
+
+    /// <summary>Groups on the left, and the tools of one of them on the right, or those that were searched for.</summary>
+    private void DrawMenu(float left, float top, float width)
+    {
+        const float groupWidth = 100, row = RowHeight + Gap;
+        _ui.Heading(left, top, $"Left: {_left.Name}    Right: {_right.Name}");
+        top += HeadingHeight;
+
+        string title = _search is null ? "Search" : _search + "_";
+        if (_ui.Button(new Rectangle(left, top, width, RowHeight), title, "Type a part of a name. Enter picks the first one.", _search is not null, key: _search is null ? "E" : "Esc"))
+        {
+            if (_search is null) StartSearch();
+            else _search = null;
+        }
+        top += row;
+
+        for (int i = 0; i < Toolbox.Groups.Length; i++)
+        {
+            ToolGroup group = Toolbox.Groups[i];
+            if (!_ui.Button(new Rectangle(left, top + i * row, groupWidth, RowHeight), group.Name, selected: _search is null && group == _group)) continue;
+            _group = group;
+            _search = null;
+        }
+
+        Tool[] tools = _search is null ? _group.Tools : Toolbox.Search(_search);
+        for (int i = 0; i < Math.Min(tools.Length, MenuRows); i++)
+        {
+            Tool tool = Toolbox.Fans.Contains(tools[i]) ? _fan : tools[i];
+            var area = new Rectangle(left + groupWidth + 4, top + i * row, width - groupWidth - 4, RowHeight);
+            string hint = $"{tool.Hint}  Left or right click to put it on that button.";
+            if (_ui.Item(area, tool.Name, hint, tool == _left, tool == _right, tool.Swatch) is { } button) Select(tools[i], button);
+        }
     }
 
     private string WorldTitle()

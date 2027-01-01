@@ -20,7 +20,7 @@ public sealed class Ui : IDisposable
     ];
 
     private static readonly Color Face = new(46, 50, 60, 255), HoverFace = new(62, 68, 82, 255);
-    private static readonly Color SelectedFace = new(48, 98, 160, 255);
+    private static readonly Color SelectedFace = new(48, 98, 160, 255), OtherFace = new(150, 62, 58, 255);
     private static readonly Color TextColor = new(226, 230, 236, 255), DimColor = new(140, 148, 160, 255);
 
     /// <summary>Latin letters and signs, among them the degree sign.</summary>
@@ -50,6 +50,14 @@ public sealed class Ui : IDisposable
         if (hovered && hint != "") Hint = hint;
         Raylib.DrawRectangleRec(area, selected ? SelectedFace : hovered ? HoverFace : Face);
 
+        float textY = area.Y + (area.Height - FontSize) / 2;
+        Label(area, text, swatch);
+        if (key != "") Draw(key, area.X + area.Width - 7 - Measure(key), textY, DimColor);
+        return hovered && Raylib.IsMouseButtonPressed(MouseButton.Left);
+    }
+
+    private void Label(Rectangle area, string text, uint? swatch)
+    {
         float textX = area.X + 8;
         if (swatch is { } color)
         {
@@ -57,10 +65,21 @@ public sealed class Ui : IDisposable
             Raylib.DrawRectangleRec(new Rectangle(area.X + 5, area.Y + 5, size, size), FromRgba(color));
             textX = area.X + size + 12;
         }
-        float textY = area.Y + (area.Height - FontSize) / 2;
-        Draw(text, textX, textY, TextColor);
-        if (key != "") Draw(key, area.X + area.Width - 7 - Measure(key), textY, DimColor);
-        return hovered && Raylib.IsMouseButtonPressed(MouseButton.Left);
+        Draw(text, textX, area.Y + (area.Height - FontSize) / 2, TextColor);
+    }
+
+    /// <summary>
+    /// Something in the menu that either mouse button can pick up. Blue marks what is on the left button, and red what is on
+    /// the right one. Returns the button it was clicked with, or null.
+    /// </summary>
+    public MouseButton? Item(Rectangle area, string text, string hint, bool isLeft, bool isRight, uint swatch)
+    {
+        bool left = Button(area, text, hint, isLeft, swatch);
+        if (isRight) Raylib.DrawRectangleRec(isLeft ? new Rectangle(area.X + area.Width - 6, area.Y, 6, area.Height) : area, OtherFace);
+        if (isRight && !isLeft) Label(area, text, swatch);
+        if (left) return MouseButton.Left;
+        bool hovered = !IsBlocked && Raylib.CheckCollisionPointRec(Raylib.GetMousePosition(), area);
+        return hovered && Raylib.IsMouseButtonPressed(MouseButton.Right) ? MouseButton.Right : null;
     }
 
     /// <summary>Buttons side by side, one of them selected. Returns the clicked index, or -1.</summary>

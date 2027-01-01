@@ -105,9 +105,11 @@ public static class WorldFile
                     Settled = (flags & 2) != 0,
                 };
                 // The solvers trust their input, so nothing impossible may get through.
-                if (!Materials.Exists(element) || flags > 3 || Math.Abs((int)cell.Vx) > Cell.MaxSpeed || Math.Abs((int)cell.Vy) > Cell.MaxSpeed
+                bool isClone = element == ElementId.Clone;
+                if (!Materials.Exists(element) || flags > 3 || !isClone && Math.Abs((int)cell.Vx) > Cell.MaxSpeed || Math.Abs((int)cell.Vy) > Cell.MaxSpeed
                     || cell.Heat is < Heat.Min or > Heat.Max || cell.Settled && (cell.Vx | cell.Vy) != 0
-                    || cell.Vx < 0 && Materials.Get(element).Kind == Kind.Solid)
+                    || isClone && (cell.Vx is < -16 or > 15 || cell.Vy != 0 || cell.Settled || Clone.SourceOf(cell) is var source and not 0 && !(Materials.Exists(source) && Clone.CanCopy(source)))
+                    || cell.Vx < 0 && !isClone && Materials.Get(element).Kind == Kind.Solid)
                     throw new InvalidDataException("The world is damaged.");
                 cells[i] = cell;
             }

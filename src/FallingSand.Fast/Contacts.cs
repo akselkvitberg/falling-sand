@@ -20,6 +20,7 @@ internal static unsafe partial class Kernels
 
     private static readonly Table BreaksInto = new(Traits.BreaksInto), Fragilities = new(Traits.Fragility), Debris = new(Traits.IsDebris);
     private static readonly Table AcidRarities = new(Traits.AcidRarity);
+    private static readonly Table InitialHeatLow = LowTable(Traits.InitialHeat), InitialHeatHigh = HighTable(Traits.InitialHeat);
     private static readonly Table Conductors = new(Traits.IsConductor), Resistances = new(Traits.Resistance);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -85,7 +86,8 @@ internal static unsafe partial class Kernels
         V sends = isLive | Same(me, N(ElementId.Battery));
         if (sends != V.Zero)
         {
-            V takes = sends & Conducts(other, you, yourIds) & IsZero(other & N(PackedCell.VxMask));
+            V takes = sends & Conducts(other, you, yourIds) & IsZero(other & N(PackedCell.VxMask))
+                & ~(Same(me, N(ElementId.NSilicon)) & Same(you, N(ElementId.PSilicon)));
             other = ConditionalSelect(takes, WithVx(other, N(Charge.Full)), other);
             V ignites = isLive & (isLit | Same(becomes, N(ElementId.Fire))) & IsZero(noise & N(15 << 6));
             otherHeat = ConditionalSelect(ignites, Max(otherHeat, N(FlameHeat) | HighBit(otherHeat)), otherHeat);
@@ -118,8 +120,32 @@ internal static unsafe partial class Kernels
         V sets = Same(me, N(ElementId.WetConcrete)) & IsZero(Unsettle(self, V.AllBitsSet) & N(PackedCell.VyMask)) & IsZero(noise >>> 3);
         Become(ref self, ref selfHeat, sets, N(ElementId.Concrete));
 
+        V swallows = Same(me, N(ElementId.Void)) & HasBit(Lookup(Flags, yourIds), Movable);
+        other = ConditionalSelect(swallows, V.Zero, other);
+        otherHeat = ConditionalSelect(swallows, V.Zero, otherHeat);
+
+        V clone = Same(me, N(ElementId.Clone));
+        if (clone != V.Zero) Copy(ref self, ref other, ref otherHeat, clone, you, yourIds, noise);
+
         V plant = Same(me, N(ElementId.Plant));
         if (plant != V.Zero) Live(ref self, ref other, ref otherHeat, plant, you, isVertical, direction, noise);
+    }
+
+    /// <summary>A fresh clone copies the first thing that moves into it, from then on into all empty space it touches.</summary>
+    private static void Copy(ref V self, ref V other, ref V otherHeat, V clone, V you, in WideIds yourIds, V noise)
+    {
+        // The id is stored with its lower five bits as Vx and the sixth as the shade, which is bit 5 in a cell as well.
+        V source = self >>> PackedCell.VxShift & N(PackedCell.ElementMask) | self & N(ShadeBit);
+        V isFresh = IsZero(source);
+        V learns = clone & isFresh & HasBit(Lookup(Flags, yourIds), Movable);
+        V learned = N(ElementId.Clone & PackedCell.ElementMask) | (you & N(PackedCell.ElementMask)) << PackedCell.VxShift | you & N(ShadeBit);
+        self = ConditionalSelect(learns, learned, self);
+
+        V copies = clone & ~isFresh & IsZero(you) & IsZero(noise & N(15 << 6));
+        V copy = noise >>> 15 << PackedCell.ShadeShift | source & N(PackedCell.ElementMask);
+        V copyHeat = Lookup(InitialHeatLow, InitialHeatHigh, new WideIds(source)) | source >>> PackedCell.ElementBits;
+        other = ConditionalSelect(copies, copy, other);
+        otherHeat = ConditionalSelect(copies, copyHeat, otherHeat);
     }
 
     /// <summary>Plants drink from water and mud, pass water on to each other, mostly upward, and use it to grow into empty space.</summary>

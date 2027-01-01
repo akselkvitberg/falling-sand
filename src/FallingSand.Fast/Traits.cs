@@ -23,7 +23,7 @@ public static class Traits
     public static readonly byte[] Flags = Bytes(m => (byte)(
         (m.IsMovable ? Flag.Movable : 0) | (m.Kind == Kind.Gas ? Flag.Gas : 0) | (m.Kind == Kind.Liquid ? Flag.Liquid : 0)
         | (m.Kind == Kind.Powder ? Flag.Powder : 0) | (m.IsHeavy ? Flag.Heavy : 0) | (m.IsLight ? Flag.Light : 0)
-        | (m.IsThin ? Flag.Thin : 0) | (m.Id is ElementId.Salt or ElementId.Cement or ElementId.WetConcrete or >= ElementId.FirstInitiator and <= ElementId.Battery || m.IsDebris || m.IsConductor ? Flag.Reactive : 0)));
+        | (m.IsThin ? Flag.Thin : 0) | (m.Id is ElementId.Salt or ElementId.Cement or ElementId.WetConcrete or ElementId.Clone or ElementId.Void or >= ElementId.FirstInitiator and <= ElementId.Battery || m.IsDebris || m.IsConductor ? Flag.Reactive : 0)));
 
     public static readonly byte[] TerminalSpeed = Bytes(m => m.TerminalSpeed);
     public static readonly byte[] SinkSpeed = Bytes(m => m.SinkSpeed);
@@ -60,6 +60,7 @@ public static class Traits
     public static readonly byte[] ColdBecomes = Bytes(m => m.WhenCold?.Becomes ?? 0);
     public static readonly byte[] ColdRarity = Bytes(m => (byte)((m.WhenCold?.Rarity ?? 0) | (m.WhenCold?.AtRest == true ? AtRest : 0)));
 
+    public static readonly short[] InitialHeat = Shorts(m => m.InitialHeat, 0);
     public static readonly short[] HeatLoss = Shorts(m => m.HeatLoss, 0);
     public static readonly short[] HotLimit = Shorts(m => m.WhenHot?.Limit ?? short.MaxValue, short.MaxValue);
     public static readonly short[] ColdLimit = Shorts(m => m.WhenCold?.Limit ?? short.MinValue, short.MinValue);

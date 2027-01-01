@@ -40,6 +40,7 @@ internal readonly partial struct TileShader(
     private const int Water = 1, Dust = 5, Fire = 6, Ice = 9, Switch = 15, Salt = 19, Brine = 20, Rust = 26;
     private const int Iron = 27, Blast = 28, Acid = 29, Plant = 30, Battery = 31, FirstInitiator = Iron;
     private const int Mud = 34, Cement = 35, WetConcrete = 36, Concrete = 37;
+    private const int Clone = 43, Void = 44, PSilicon = 47, NSilicon = 48;
     private const int FullCharge = 8, SpentCharge = 4, GrowthCost = 4, DrinkSize = 8, MaxWater = 15, AcidHeat = 960;
     private const int MaxHeat = 20800, ShockSpeed = 10, ShockScatter = 2, SettledSpeed = -16;
     private const int KeepHeat = -32768, FlameHeat = 14080, ConvectionThreshold = 32, AirCapacityShift = 4;
@@ -472,17 +473,43 @@ internal readonly partial struct TileShader(
         {
             if (self.Vy == 0 && noise >> 3 == 0) Become(ref self, Concrete);
         }
+        else if (element == Clone) Copy(ref self, ref other, noise);
+        else if (element == Void)
+        {
+            if (!Is(other, Movable)) return;
+            Become(ref other, 0);
+            other.Shade = 0;
+            other.Heat = 0;
+        }
         else if (element == Plant) Live(ref self, ref other, isVertical, direction, noise);
         else
         {
             bool isLive = self.Vx > SpentCharge && Conducts(self);
-            if ((isLive || element == Battery) && other.Vx == 0 && Conducts(other)) other.Vx = FullCharge;
+            if ((isLive || element == Battery) && other.Vx == 0 && Conducts(other) && (element != NSilicon || other.Element != PSilicon)) other.Vx = FullCharge;
             else if (isLive && (hotBecomes == Fire || hotBecomes == Blast) && (noise >> 6 & 15) == 0)
                 other.Heat = Hlsl.Max(other.Heat, FlameHeat);
 
             if (element != Iron) return;
             if ((other.Element == Water && noise >> 6 == 0)
                 || ((other.Element == Brine || other.Element == Salt) && (noise >> 6 & 63) == 0)) Become(ref self, Rust);
+        }
+    }
+
+    /// <summary>A fresh clone copies the first thing that moves into it, from then on into all empty space it touches.</summary>
+    private static void Copy(ref Grain clone, ref Grain other, int noise)
+    {
+        int source = (clone.Vx & 31) | clone.Shade << 5;
+        if (source == 0)
+        {
+            if (!Is(other, Movable)) return;
+            clone.Vx = other.Element & 31;
+            clone.Shade = other.Element >> 5;
+        }
+        else if (other.Element == 0 && (noise >> 6 & 15) == 0)
+        {
+            Become(ref other, source);
+            other.Shade = noise >> 15;
+            other.Heat = ((int)Trait(source, 6) >> 18) * 16;
         }
     }
 

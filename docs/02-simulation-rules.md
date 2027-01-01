@@ -78,6 +78,16 @@ All constants live in one table, `Materials` in `FallingSand.Core`, which every 
 | Concrete | solid | - | blasts break it into rubble, less easily than wall does, and so does extreme air pressure |
 | Fan | solid | - | one element for each of four directions; conducts sparks, and blows while it has a charge |
 | Gas | gas | 1 | rises and spreads; burns above 150 degrees |
+| Clone | solid | - | copies the first movable element that touches it into empty neighbours; indestructible |
+| Void | solid | - | swallows movable elements; indestructible |
+| Diamond | solid | - | conducts heat; indestructible |
+| Insulator | solid | - | conducts neither heat nor sparks; blasts and high air pressure break it into dust |
+| P-silicon, N-silicon | solid | - | conduct sparks, but not from N to P |
+| Coal, broken coal | solid, powder | 1400 | burn above 300 degrees, for about 512 ticks; coal breaks into broken coal |
+| Wax, molten wax | solid, liquid | 800 | melts at 46, hardens at 42, burns above 400 |
+| Liquid nitrogen | liquid | 800 | starts at -180 degrees; vanishes above -170 and leaves cold air |
+| Thermite | powder | 1600 | turns to lava of 1300 degrees above 250; heat passes through it slowly |
+| Titanium | solid | - | conducts sparks; never melts, rusts or breaks |
 | Blast | gas | 1 | what explosives turn into: 1300 degrees, becomes fire after about 16 ticks |
 
 "Lava touching water becomes stone" is not a special rule. Water takes the heat, boils, and the lava drops below 700 degrees.
@@ -152,6 +162,9 @@ These rules are about particular elements. They apply when cells meet in the ver
 - **Cement and water** become two cells of wet concrete, at once. Water therefore only gets as far into a heap of cement as it can seep.
 - **Wet concrete sets** with probability 1/8192 per meeting, whatever it meets, but not while it moves up or down.
 - **Iron rusts** in water with probability 1/1024 per meeting, and in contact with brine or salt with 1/64. Rust is a powder, so it falls off or covers the iron below.
+- **Clone** picks up the first movable element that touches it. From then on it puts a new cell of that, at its usual starting temperature, into an empty neighbour
+  with probability 1/16 per meeting. Solids are not picked up, but the game can set them by drawing on the clone. The id is kept in `Vx` and the shade.
+- **Void** empties any cell with a movable element that it touches. The heat goes too.
 - **Blast** gives whatever movable thing it touches full speed away from it, and sets off explosives.
 - **Breaking**: a wall cell that blast touches becomes rubble with probability 3/4 per meeting, and concrete with 1/2. Wood becomes splinters with probability 15/16, and glass becomes sand.
   Rubble and splinters that hit a wall or wood at speed 10 or more break it in the same way. They stop, and the new piece flies on, one step slower.
@@ -165,7 +178,8 @@ Sparks are cells of metal with a charge. There are no volts and no closed circui
 2. The charge drops by 1 per tick. Above 4 it is **live**, and gives a charge of 8 to uncharged conductors it touches.
    From 4 down to 1 the metal is spent and cannot be charged. This is what makes sparks run forward and never back.
 3. Each live tick heats the metal: iron by 1.5 degrees, lead by 0.5, copper by 0.06. An iron wire therefore works as a heater, and a lead wire as a fuse that melts.
-4. A live cell that touches something flammable or explosive lights it with probability 1/16 per meeting.
+4. N-silicon does not pass its charge to P-silicon. A wire through P and then N is therefore a diode.
+5. A live cell that touches something flammable or explosive lights it with probability 1/16 per meeting.
 
 ## Plants
 
@@ -204,7 +218,7 @@ The air is a coarse fluid: one air cell per 4x4 grid cells, updated every 4 tick
 
 - **Fans** add speed to the air, per cell, as long as they have any charge. Air passes through them. Thicker fans blow harder,
   up to a limit. A fan blows much further through a duct than in the open.
-- The tools Blow, Suck and Wind change pressure and speed directly. Grains feel it from the next time the air moves.
+- The tools Air, Vacuum, Wind and Cyclone change pressure and speed directly. Grains feel it from the next time the air moves.
 
 ### Cracking
 
@@ -216,6 +230,8 @@ the internal ones, and the pressure is limited to 127.
 | Glass | 30 | sand |
 | Wall | 90 | rubble |
 | Concrete | 110 | rubble |
+| Insulator | 60 | dust |
+| Coal | 50 | broken coal |
 
 Each cell under enough strain breaks with probability 1/4 per air step. The piece flies towards the side with less pressure, at speed 8, which is
 too slow to break anything else.
