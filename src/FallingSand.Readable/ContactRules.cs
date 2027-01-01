@@ -4,7 +4,7 @@ namespace FallingSand.Readable;
 
 /// <summary>
 /// What particular elements do to a neighbour: explosions push, break and set off, salt and acid dissolve,
-/// sparks jump, iron rusts, plants grow, dust turns to mud and concrete sets.
+/// sparks jump, iron rusts, plants grow, dust turns to mud, concrete sets, clones copy and voids swallow.
 /// </summary>
 public sealed class ContactRules(ElementSet elements)
 {
@@ -53,10 +53,16 @@ public sealed class ContactRules(ElementSet elements)
             case ElementId.Battery:
                 if (Conducts(other) && other.Vx == 0) other.Vx = Charge.Full;
                 break;
+            case ElementId.Clone:
+                Copy(ref self, ref other, roll);
+                break;
+            case ElementId.Void:
+                if (elements[other] is MovableElement) other = default;
+                break;
             default:
                 if (elements[self].Material.IsDebris && SpeedOf(self, isVertical) * direction >= Material.ShockSpeed)
                     Break(ref self, ref other, isVertical, direction, roll);
-                if (Conducts(self) && Charge.IsLive(self.Vx)) Spark(ref other, roll);
+                if (Conducts(self) && Charge.IsLive(self.Vx)) Spark(self, ref other, roll);
                 if (self.Element == ElementId.Iron) Rust(ref self, other, roll);
                 break;
         }
@@ -111,8 +117,22 @@ public sealed class ContactRules(ElementSet elements)
     private bool Conducts(in Cell cell) =>
         elements[cell].Material.IsConductor && (cell.Element != ElementId.Switch || cell.Shade == 1);
 
-    private void Spark(ref Cell other, Roll roll)
+    /// <summary>A fresh clone copies the first thing that moves into it, from then on into all empty space it touches.</summary>
+    private void Copy(ref Cell clone, ref Cell other, Roll roll)
     {
+        byte source = Clone.SourceOf(clone);
+        if (source == ElementId.Empty)
+        {
+            if (elements[other] is MovableElement) clone = Clone.Of(other.Element, clone.Heat);
+        }
+        else if (other.IsEmpty && roll.Clones)
+            other = new Cell(source, roll.Shade, elements[new Cell(source)].Material.InitialHeat);
+    }
+
+    private void Spark(in Cell self, ref Cell other, Roll roll)
+    {
+        // Together with N-silicon, P-silicon lets sparks through one way only.
+        if (self.Element == ElementId.NSilicon && other.Element == ElementId.PSilicon) return;
         if (Conducts(other) && other.Vx == 0) other.Vx = Charge.Full;
         else if (elements[other].Material.IsIgnitable && roll.Ignites) other.Heat = Math.Max(other.Heat, Materials.FlameHeat);
     }

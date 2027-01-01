@@ -19,6 +19,8 @@ public static class Readout
             ElementId.Switch when cell.Shade == 0 => ", open",
             ElementId.Switch => ", closed",
             ElementId.Plant => $", holds {cell.Vx} of {Cell.MaxSpeed} water",
+            ElementId.Clone when Clone.SourceOf(cell) is var source and not ElementId.Empty => $", makes {Materials.Get(source).Name.ToLowerInvariant()}",
+            ElementId.Clone => ", waits for something to copy",
             _ => "",
         };
         string spark = material.IsConductor && Charge.IsLive(cell.Vx) ? ", live" : "";

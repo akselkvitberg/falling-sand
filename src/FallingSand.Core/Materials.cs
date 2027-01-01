@@ -4,7 +4,7 @@ public enum Kind { Empty, Solid, Gas, Liquid, Powder }
 
 /// <summary>
 /// Turns a cell into another element when its heat passes <paramref name="Limit"/>. Each tick, the
-/// change happens with probability 1/(<paramref name="Rarity"/>+1); Rarity is one less than a power of two, up to 127.
+/// change happens with probability 1/(<paramref name="Rarity"/>+1); Rarity is one less than a power of two, up to 127, or 255 for hot changes.
 /// </summary>
 /// <param name="NewHeat">Heat after the change, or null to keep it.</param>
 /// <param name="OrBecomes">For hot changes: a second outcome that is just as likely.</param>
@@ -96,6 +96,7 @@ public sealed record Material(byte Id, string Name, Kind Kind)
     public bool Glows { get; init; }
 
     /// <summary>Heat that a newly placed cell starts with.</summary>
+    /// <remarks>Whole degrees only, which is how the GPU stores it.</remarks>
     public short InitialHeat { get; init; }
 
     public PhaseChange? WhenHot { get; init; }
@@ -324,6 +325,63 @@ public static class Materials
         Fan(ElementId.FanLeft, "Fan left", -1, 0),
         Fan(ElementId.FanUp, "Fan up", 0, -1),
         Fan(ElementId.FanDown, "Fan down", 0, 1),
+
+        // From The Powder Toy. Clone, void and diamond cannot be destroyed.
+        new(ElementId.Clone, "Clone", Kind.Solid) { Conductivity = 16, HeatLoss = 20, IsRestless = true },
+        new(ElementId.Void, "Void", Kind.Solid) { IsRestless = true },
+        new(ElementId.Diamond, "Diamond", Kind.Solid) { Conductivity = 100, HeatLoss = 10 },
+        new(ElementId.Insulator, "Insulator", Kind.Solid)
+        {
+            AcidRarity = 63, BreaksInto = ElementId.Dust, Fragility = 7, Strength = 60, // No conductivity at all.
+        },
+        new(ElementId.PSilicon, "P-silicon", Kind.Solid)
+        {
+            Conductivity = 80, HeatLoss = 10, AcidRarity = 255, IsConductor = true, Resistance = 2, Glows = true,
+        },
+        new(ElementId.NSilicon, "N-silicon", Kind.Solid)
+        {
+            Conductivity = 80, HeatLoss = 10, AcidRarity = 255, IsConductor = true, Resistance = 2, Glows = true,
+        },
+
+        // Half of the time, burning coal just goes on being coal.
+        new(ElementId.Coal, "Coal", Kind.Solid)
+        {
+            Conductivity = 24, HeatLoss = 20, BurnHeat = 128, AcidRarity = 63, Glows = true,
+            WhenHot = new(Heat.FromCelsius(300), ElementId.Fire, Rarity: 255, FlameHeat, OrBecomes: ElementId.Coal),
+            BreaksInto = ElementId.BrokenCoal, Fragility = 15, Strength = 50,
+        },
+        new(ElementId.BrokenCoal, "Broken coal", Kind.Powder)
+        {
+            Density = 1400, TerminalSpeed = 15, SlideSpeed = 2, DragRarity = 31, Conductivity = 24, HeatLoss = 20, BurnHeat = 128,
+            AcidRarity = 63, Glows = true,
+            WhenHot = new(Heat.FromCelsius(300), ElementId.Fire, Rarity: 255, FlameHeat, OrBecomes: ElementId.BrokenCoal),
+        },
+        new(ElementId.Wax, "Wax", Kind.Solid)
+        {
+            Conductivity = 24, HeatLoss = 150, AcidRarity = 63,
+            WhenHot = new(Heat.FromCelsius(46), ElementId.MoltenWax, Rarity: 7),
+        },
+        new(ElementId.MoltenWax, "Molten wax", Kind.Liquid)
+        {
+            Density = 800, TerminalSpeed = 9, SlideSpeed = 4, Conductivity = 24, HeatLoss = 150, BurnHeat = 128,
+            InitialHeat = Heat.FromCelsius(60),
+            WhenHot = new(Heat.FromCelsius(400), ElementId.Fire, Rarity: 63, FlameHeat),
+            WhenCold = new(Heat.FromCelsius(42), ElementId.Wax, Rarity: 15, AtRest: true),
+        },
+        new(ElementId.LiquidNitrogen, "Liquid nitrogen", Kind.Liquid)
+        {
+            Density = 800, TerminalSpeed = 12, SlideSpeed = 8, Conductivity = 48, InitialHeat = Heat.Min,
+            WhenHot = new(Heat.FromCelsius(-170), ElementId.Empty, Rarity: 31), // Leaves cold air.
+        },
+        new(ElementId.Thermite, "Thermite", Kind.Powder)
+        {
+            Density = 1600, TerminalSpeed = 15, SlideSpeed = 2, DragRarity = 31, Conductivity = 4, HeatLoss = 20, BurnHeat = 254, AcidRarity = 63, Glows = true,
+            WhenHot = new(Heat.FromCelsius(250), ElementId.Lava, Rarity: 31, Heat.Max),
+        },
+        new(ElementId.Titanium, "Titanium", Kind.Solid)
+        {
+            Conductivity = 60, HeatLoss = 10, AcidRarity = 255, IsConductor = true, Resistance = 4, Glows = true,
+        },
 
         // Also the edge of the world, so nothing may ever change it. See ElementId.Boundary.
         new(ElementId.Switch, "Switch", Kind.Solid) { IsConductor = true },

@@ -114,14 +114,14 @@ public abstract class EditingParity(SolverFactory create)
     [Fact]
     public void Slow_reactions_go_on_in_a_resting_world()
     {
-        const int width = 896, height = 64;
+        const int width = 1152, height = 64;
         using var expected = new ReadableSimulation(width, height, 9);
         using ISimulation actual = create(width, height, 9);
         (byte, byte)[] pairs =
         [
             (ElementId.Iron, ElementId.Water), (ElementId.Iron, ElementId.Brine), (ElementId.Salt, ElementId.Ice),
             (ElementId.Acid, ElementId.Wall), (ElementId.Plant, ElementId.Water), (ElementId.Plant, ElementId.Mud),
-            (ElementId.WetConcrete, ElementId.WetConcrete),
+            (ElementId.WetConcrete, ElementId.WetConcrete), (ElementId.Clone, ElementId.Water), (ElementId.Void, ElementId.Stone),
         ];
         for (int i = 0; i < pairs.Length; i++)
         {
@@ -234,6 +234,11 @@ public abstract class EditingParity(SolverFactory create)
                 short heat = (short)(random.Next(3) == 0 ? 0 : random.Next(Heat.Min, Heat.Max + 1));
                 cell = new Cell(element, random.Next(2), heat);
                 if (Materials.Get(element).IsConductor) cell.Vx = (sbyte)random.Next(Charge.Full + 1);
+                if (element == ElementId.Clone && random.Next(4) != 0)
+                {
+                    byte source = Any(random);
+                    if (Clone.CanCopy(source)) cell = Clone.Of(source, heat);
+                }
                 if (element == ElementId.Plant) cell.Vx = (sbyte)random.Next(16);
                 if (!Materials.Get(element).IsMovable) continue;
                 cell.Vx = (sbyte)random.Next(-15, 16);
@@ -325,6 +330,7 @@ public class GardenParity() : ScenarioParity("garden");
 public class AcidParity() : ScenarioParity("acid");
 public class WorkshopParity() : ScenarioParity("workshop");
 public class FansParity() : ScenarioParity("fans");
+public class MachinesParity() : ScenarioParity("machines");
 public class CpuEditingParity() : EditingParity(Cpu.Create);
 public class GpuEditingParity() : EditingParity(Gpu.Create);
 

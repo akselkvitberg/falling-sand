@@ -58,6 +58,19 @@ public static class Palette
         Set(ElementId.Concrete, 0x9A9A96, 0xA3A39F);
         Set(ElementId.Gas, 0x4C5A3C, 0x586846);
         foreach (byte fan in new[] { ElementId.FanRight, ElementId.FanLeft, ElementId.FanUp, ElementId.FanDown }) Set(fan, 0x3E7F80, 0x4A9091);
+        Set(ElementId.Clone, 0xD6C410, 0xD6C410);
+        Set(ElementId.Void, 0x6E2030, 0x7A2838);
+        Set(ElementId.Diamond, 0xBFF4FF, 0xD4F8FF);
+        Set(ElementId.Insulator, 0x8C8C78, 0x989884);
+        Set(ElementId.PSilicon, 0x7A4658, 0x865064);
+        Set(ElementId.NSilicon, 0x465A80, 0x50668E);
+        Set(ElementId.Coal, 0x202022, 0x2A2A2D);
+        Set(ElementId.BrokenCoal, 0x2C2C30, 0x3A3A3F);
+        Set(ElementId.Wax, 0xE6DDB4, 0xEEE6C2);
+        Set(ElementId.MoltenWax, 0xD9C878, 0xE2D288);
+        Set(ElementId.LiquidNitrogen, 0x80A0DF, 0x8FAFEA);
+        Set(ElementId.Thermite, 0x8E5A50, 0xA06A5E);
+        Set(ElementId.Titanium, 0x8F9AB2, 0x9AA5BD);
         Set(ElementId.Blast, 0xFFF0B0, 0xFFFFFF);
         return colors;
     }
