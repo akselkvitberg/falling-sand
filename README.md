@@ -28,6 +28,9 @@ Draw freehand, or drag out lines, frames and blocks; Shift makes them straight o
 the top left corner. The tools Blow, Suck and Wind move the air itself. Ctrl+Z takes the whole world back to just before your last change, and Ctrl+Y returns. Ctrl+S saves the world to a file and Ctrl+O
 opens one, as does dropping it on the window or starting the game with `--world <file>`. The wind is not saved: the air starts out still.
 
+The world size and the zoom are chosen just below the scenario. Another size starts the scenario again, and Ctrl+Z brings the old world back.
+Sizes that do not fit on the screen are not listed.
+
 Changing the solver moves the running world over to it. Good starting points are the scenarios `volcano`, `foundry`, `demolition`, `circuit`, `workshop` and `fans` (in the last three, press X and click the red switch). Other settings:
 
 ```powershell
