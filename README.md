@@ -47,6 +47,9 @@ The signs `[`, `]` and `=` stand for the keys in those places on an American key
 is and the air pressure there are shown in the top left corner. Undo takes the whole world back to just before your last change. You can also open a saved
 world by dropping it on the window or starting the game with `--world <file>`. The wind is not saved: the air starts out still.
 
+The world size and the zoom are chosen just below the scenario. Another size starts the scenario again, and Ctrl+Z brings the old world back.
+Sizes that do not fit on the screen are not listed.
+
 Changing the solver moves the running world over to it. Good starting points are the scenarios `volcano`, `foundry`, `demolition`, `circuit`, `workshop` and `fans` (in the last three, press X and click the red switch), and `machines`. Other settings:
 
 ```powershell

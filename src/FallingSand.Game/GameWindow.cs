@@ -14,7 +14,18 @@ public sealed class GameWindow : IDisposable
     /// <summary>If a solver cannot keep up, the world slows down instead of the user interface.</summary>
     private const double SimulationBudgetMs = 13;
 
-    private const int PanelWidth = 308, PanelHeight = 640, Margin = 10, RowHeight = 21, Gap = 2, HeadingHeight = 19;
+    private const int PanelWidth = 308, PanelHeight = 663, Margin = 10, RowHeight = 21, Gap = 2, HeadingHeight = 19;
+
+    /// <summary>Room for the title bar above the window, and for the taskbar below it.</summary>
+    private const int ScreenMargin = 40;
+
+    /// <summary>World sizes to choose from. Those that are too large for the screen are not shown.</summary>
+    private static readonly (int Width, int Height)[] Sizes =
+    [
+        (320, 192), (640, 384), (960, 576), (1280, 704), (1600, 896), (1920, 1024), (2240, 1280), (2880, 1600), (3520, 1984),
+    ];
+
+    private static readonly string[] ZoomNames = ["1x", "2x", "3x", "4x"];
 
     private static readonly string[] ViewNames = Enum.GetNames<View>();
 
@@ -27,6 +38,8 @@ public sealed class GameWindow : IDisposable
     /// <summary>A shape that is being dragged out. It is drawn when the button is released.</summary>
     private sealed record Drag((int X, int Y) From, Shape Shape, MouseButton Button);
 
+    private enum OpenList { None, Scenarios, Sizes }
+
     private readonly Options _options;
     private readonly Random _random = new();
     private readonly History _history = new();
@@ -38,6 +51,9 @@ public sealed class GameWindow : IDisposable
     private Views _views = null!;
     private Texture2D _texture;
     private int _scale, _worldWidth, _worldHeight;
+
+    /// <summary>The chosen scale. The one in use is smaller if the screen has no room for it.</summary>
+    private int _zoom;
 
     /// <summary>The file that the world came from, or null if it came from a scenario.</summary>
     private string? _file;
@@ -65,7 +81,7 @@ public sealed class GameWindow : IDisposable
     private int _ticksPerFrame;
     private bool _paused;
     private bool _showStatus = true;
-    private bool _listIsOpen;
+    private OpenList _openList;
 
     /// <summary>The button that is being held down to draw freehand.</summary>
     private MouseButton? _strokeButton;
@@ -79,6 +95,7 @@ public sealed class GameWindow : IDisposable
         _cellBrush = new CellBrush(_random);
         _ticksPerFrame = options.TicksPerFrame;
         _view = options.View;
+        _zoom = options.Scale;
         _solver = Array.IndexOf(Solvers.Names, options.Solver);
         _scenario = options.Scenario;
 
@@ -105,13 +122,35 @@ public sealed class GameWindow : IDisposable
         _texture = Raylib.LoadTextureFromImage(image);
         Raylib.UnloadImage(image);
 
-        // Use the chosen scale if the screen has room for it.
-        int monitor = Raylib.GetCurrentMonitor();
-        int fits = Math.Min((Raylib.GetMonitorWidth(monitor) - PanelWidth) / _world.Width, Raylib.GetMonitorHeight(monitor) / _world.Height);
-        _scale = Math.Clamp(fits, 1, _options.Scale);
-        if (_world.Width == _options.Width && _world.Height == _options.Height) _scale = _options.Scale;
+        ApplyZoom();
+    }
+
+    private void ApplyZoom()
+    {
+        _scale = Math.Clamp(LargestZoom(_world.Width, _world.Height), 1, _zoom);
+        // What was asked for on the command line is never changed.
+        if (_world.Width == _options.Width && _world.Height == _options.Height && _zoom == _options.Scale) _scale = _zoom;
         _worldWidth = _world.Width * _scale;
         _worldHeight = _world.Height * _scale;
+    }
+
+    /// <summary>The largest scale at which a world fits on the screen, or 0 if it is too large.</summary>
+    private static int LargestZoom(int width, int height)
+    {
+        int monitor = Raylib.GetCurrentMonitor();
+        return Math.Min((Raylib.GetMonitorWidth(monitor) - PanelWidth) / width, (Raylib.GetMonitorHeight(monitor) - 2 * ScreenMargin) / height);
+    }
+
+    /// <summary>Makes the window as large as its contents, and moves it if it would reach outside the screen.</summary>
+    private void FitWindow()
+    {
+        int monitor = Raylib.GetCurrentMonitor();
+        int width = _worldWidth + PanelWidth, height = Math.Max(_worldHeight, PanelHeight);
+        Vector2 screen = Raylib.GetMonitorPosition(monitor), window = Raylib.GetWindowPosition();
+        int left = (int)screen.X, top = (int)screen.Y + ScreenMargin;
+        int right = left + Raylib.GetMonitorWidth(monitor) - width, bottom = (int)screen.Y + Raylib.GetMonitorHeight(monitor) - ScreenMargin - height;
+        Raylib.SetWindowSize(width, height);
+        Raylib.SetWindowPosition(Math.Clamp((int)window.X, left, Math.Max(left, right)), Math.Clamp((int)window.Y, top, Math.Max(top, bottom)));
     }
 
     public void Run()
@@ -258,6 +297,28 @@ public sealed class GameWindow : IDisposable
         _world.Load(Scenarios.Create(name, _world.Width, _world.Height, _random.Next()));
     }
 
+    /// <summary>Starts the scenario again in a world of another size.</summary>
+    private void ChangeSize(int width, int height)
+    {
+        if (width == _world.Width && height == _world.Height) return;
+        _history.Add(Now());
+        Resize(width, height);
+        _file = null;
+        _world.Load(Scenarios.Create(_scenario, width, height, _random.Next()));
+    }
+
+    private void ChangeZoom(int zoom)
+    {
+        if (zoom > Math.Max(1, LargestZoom(_world.Width, _world.Height)))
+        {
+            Say($"The screen has no room for this world at {zoom}x.");
+            return;
+        }
+        _zoom = zoom;
+        ApplyZoom();
+        FitWindow();
+    }
+
     private void Restart()
     {
         if (_file is null) LoadScenario(_scenario);
@@ -351,16 +412,20 @@ public sealed class GameWindow : IDisposable
     private void Show(SavedWorld saved)
     {
         _drag = null;
-        if (saved.Width != _world.Width || saved.Height != _world.Height)
-        {
-            ISimulation next = Solvers.Create(Solvers.Names[_solver], saved.Width, saved.Height);
-            _world.Dispose();
-            _world = next;
-            PrepareDrawing();
-            Raylib.SetWindowSize(_worldWidth + PanelWidth, Math.Max(_worldHeight, PanelHeight));
-            _msPerTick = 0;
-        }
+        if (saved.Width != _world.Width || saved.Height != _world.Height) Resize(saved.Width, saved.Height);
         _world.Load(saved.Cells);
+    }
+
+    /// <summary>Replaces the world with an empty one of another size, and fits the window to it.</summary>
+    private void Resize(int width, int height)
+    {
+        _drag = null;
+        ISimulation next = Solvers.Create(Solvers.Names[_solver], width, height);
+        _world.Dispose();
+        _world = next;
+        PrepareDrawing();
+        FitWindow();
+        _msPerTick = 0;
     }
 
     private void Say(string message)
@@ -400,7 +465,7 @@ public sealed class GameWindow : IDisposable
         }
 
         // A stroke must start in the world, so that clicks in the panel never paint.
-        if (IsInWorld(mouse) && !_listIsOpen && (Raylib.IsMouseButtonPressed(MouseButton.Middle) || left && IsAltHeld))
+        if (IsInWorld(mouse) && _openList == OpenList.None && (Raylib.IsMouseButtonPressed(MouseButton.Middle) || left && IsAltHeld))
         {
             _strokeButton = null;
             if (Toolbox.For(_world[cell.X, cell.Y].Element) is { } sampled) Put(sampled, MouseButton.Left);
@@ -409,7 +474,7 @@ public sealed class GameWindow : IDisposable
         if (left || right)
         {
             _strokeButton = null;
-            if (!IsInWorld(mouse) || _listIsOpen) return;
+            if (!IsInWorld(mouse) || _openList != OpenList.None) return;
             _search = null;
             MouseButton button = left ? MouseButton.Left : MouseButton.Right;
             if (ToolOn(button).FlipsSwitches)
@@ -603,13 +668,20 @@ public sealed class GameWindow : IDisposable
         }
 
         const float third = (width - 2 * 4) / 3f, quarter = (width - 3 * 4) / 4f;
-        _ui.IsBlocked = _listIsOpen || _dialog is not null;
-        bool wasOpen = _listIsOpen;
+        _ui.IsBlocked = _openList != OpenList.None || _dialog is not null;
+        OpenList openList = _openList;
 
         Heading("Scenario");
         Rectangle list = Row();
-        if (_ui.Button(list, WorldTitle(), "Choose another starting world.  Next: N")) _listIsOpen = true;
+        if (_ui.Button(list, WorldTitle(), "Choose another starting world.  Next: N")) _openList = OpenList.Scenarios;
         _ui.DownArrow(list);
+        NextRow();
+        const float half = (width - 4) / 2f;
+        Rectangle sizes = Row(0, half);
+        if (_ui.Button(sizes, SizeName(_world.Width, _world.Height), "World size, in cells. Another size starts the scenario again.")) _openList = OpenList.Sizes;
+        _ui.DownArrow(sizes);
+        int zoom = _ui.Choice(Row(half + 4, half), ZoomNames, _scale - 1, "Screen pixels per cell. The world stays the same.");
+        if (zoom >= 0) ChangeZoom(zoom + 1);
         NextRow();
         if (_ui.Button(Row(0, third), "Restart", "Start this world again.", key: "R")) Restart();
         if (_ui.Button(Row(third + 4, third), "Clear", "Empty the world.", key: "C")) LoadScenario(ScenarioHints.Empty);
@@ -651,7 +723,8 @@ public sealed class GameWindow : IDisposable
         DrawMenu(left, y, width);
 
         _ui.IsBlocked = false;
-        if (wasOpen) DrawScenarioList(list);
+        if (openList == OpenList.Scenarios) DrawScenarioList(list);
+        if (openList == OpenList.Sizes) DrawSizeList(sizes);
     }
 
     /// <summary>Groups on the left, and the tools of one of them on the right, or those that were searched for.</summary>
@@ -694,19 +767,37 @@ public sealed class GameWindow : IDisposable
         return title.Length <= longest ? title : title[..(longest - 3)] + "...";
     }
 
+    private static string SizeName(int width, int height) => $"{width} x {height}";
+
     private void DrawScenarioList(Rectangle below)
     {
+        string[] names = ScenarioHints.Names;
+        int picked = DrawList(below, [.. names.Select(ScenarioHints.Title)], _file is null ? Array.IndexOf(names, _scenario) : -1, i => ScenarioHints.For(names[i]));
+        if (picked >= 0) LoadScenario(names[picked]);
+    }
+
+    private void DrawSizeList(Rectangle below)
+    {
+        (int Width, int Height)[] sizes = [.. Sizes.Where(s => LargestZoom(s.Width, s.Height) >= 1)];
+        int picked = DrawList(below, [.. sizes.Select(s => SizeName(s.Width, s.Height))], Array.IndexOf(sizes, (_world.Width, _world.Height)),
+            _ => "Starts the scenario again in this size. Undo brings the old world back.");
+        if (picked >= 0) ChangeSize(sizes[picked].Width, sizes[picked].Height);
+    }
+
+    /// <summary>Draws the open list below its button. Returns the clicked index, or -1.</summary>
+    private int DrawList(Rectangle below, string[] titles, int selected, Func<int, string> hint)
+    {
         const int row = RowHeight + 1;
-        int count = ScenarioHints.Names.Length;
-        var frame = new Rectangle(below.X - 2, below.Y + below.Height + 1, below.Width + 4, count * row + 3);
+        int picked = -1;
+        var frame = new Rectangle(below.X - 2, below.Y + below.Height + 1, below.Width + 4, titles.Length * row + 3);
         Raylib.DrawRectangleRec(frame, Color.Black);
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < titles.Length; i++)
         {
-            string name = ScenarioHints.Names[i];
             var area = new Rectangle(below.X, frame.Y + 2 + i * row, below.Width, RowHeight);
-            if (_ui.Button(area, ScenarioHints.Title(name), ScenarioHints.For(name), _file is null && name == _scenario)) LoadScenario(name);
+            if (_ui.Button(area, titles[i], hint(i), i == selected)) picked = i;
         }
-        if (Raylib.IsMouseButtonPressed(MouseButton.Left)) _listIsOpen = false; // Picked one, or clicked elsewhere.
+        if (Raylib.IsMouseButtonPressed(MouseButton.Left)) _openList = OpenList.None; // Picked one, or clicked elsewhere.
+        return picked;
     }
 
     public void Dispose()
