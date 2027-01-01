@@ -12,7 +12,7 @@ All three follow the same rules and produce **identical worlds, cell for cell**.
 
 Sand, dust and stone pile up, water flows, freezes and boils, oil and wood burn, lava turns to stone in water. Metals conduct heat
 and can be melted and cast, and glow when hot. Batteries send sparks through wires, which heat iron and set off TNT. Plants drink and grow, acid eats, iron rusts,
-salt dissolves, sand melts to glass, cement and water set into concrete, gas burns in a flash, explosives blow craters and break walls, and fans blow while they get sparks. Every cell has a temperature, and heat drives a simulated
+salt dissolves, sand melts to glass, cement and water set into concrete, gas burns in a flash, explosives blow craters and break walls, fans blow while they get sparks, clones make more of whatever touches them, and diodes let sparks through one way. Every cell has a temperature, and heat drives a simulated
 wind that carries dust, steam and flames. Where the air pressure gets too high, windows and walls burst.
 
 ## Run
@@ -21,17 +21,36 @@ wind that carries dust, steam and flames. Where the air pressure gets too high, 
 dotnet run --project src/FallingSand.Game -c Release
 ```
 
-Pick elements, scenario, view, speed and solver in the panel on the right. Point at a button for an explanation. Paint with the left
-mouse button, erase with the right one, and change the brush size with the wheel. Most buttons show their keyboard shortcut.
+The elements, tools and controls follow [The Powder Toy](https://github.com/The-Powder-Toy/The-Powder-Toy). Pick a group in the panel on the
+right, and then click a tool with the left or the right mouse button to put it on that button. Point at anything for an explanation.
 
-Draw freehand, or drag out lines, frames and blocks; Shift makes them straight or square. What is under the mouse, how warm it is and the air pressure there are shown in
-the top left corner. The tools Blow, Suck and Wind move the air itself. Ctrl+Z takes the whole world back to just before your last change, and Ctrl+Y returns. Ctrl+S saves the world to a file and Ctrl+O
-opens one, as does dropping it on the window or starting the game with `--world <file>`. The wind is not saved: the air starts out still.
+| | |
+|---|---|
+| Left, right button | use the tool on that button; at the start, sand and the eraser |
+| Middle button, or Alt+click | pick up the element under the mouse |
+| Shift+drag, Ctrl+drag | line, block; Alt makes them straight or square |
+| Ctrl+Shift+click | fill everything connected |
+| Shift or Ctrl while drawing freehand | ten times or a tenth of the strength, for heat, cool, mix and the air tools |
+| Wheel, `[` `]` | brush size; Shift+wheel changes only the width, Ctrl+wheel only the height, Alt+`[` by one |
+| Tab | round, square or triangular brush |
+| Insert | replace: change nothing but the element on the other mouse button |
+| E | search for a tool by name |
+| X | flip switches |
+| Space, F | pause, go on by one tick |
+| 1 to 4 | view: elements, heat, wind, pressure |
+| `=`, Ctrl+`=` | still the air, take all sparks away |
+| Ctrl+Z, Ctrl+Y | undo, redo |
+| Ctrl+S, Ctrl+O | save, open |
+| Up, Down, R, C, N, F5, H | faster, slower, restart, clear, next scenario, next solver, hide the readout |
+
+The signs `[`, `]` and `=` stand for the keys in those places on an American keyboard. Elements only go into empty space, so erase first or use replace. Draw an element on a clone to choose what it makes. What is under the mouse, how warm it
+is and the air pressure there are shown in the top left corner. Undo takes the whole world back to just before your last change. You can also open a saved
+world by dropping it on the window or starting the game with `--world <file>`. The wind is not saved: the air starts out still.
 
 The world size and the zoom are chosen just below the scenario. Another size starts the scenario again, and Ctrl+Z brings the old world back.
 Sizes that do not fit on the screen are not listed.
 
-Changing the solver moves the running world over to it. Good starting points are the scenarios `volcano`, `foundry`, `demolition`, `circuit`, `workshop` and `fans` (in the last three, press X and click the red switch). Other settings:
+Changing the solver moves the running world over to it. Good starting points are the scenarios `volcano`, `foundry`, `demolition`, `circuit`, `workshop` and `fans` (in the last three, press X and click the red switch), and `machines`. Other settings:
 
 ```powershell
 dotnet run --project src/FallingSand.Game -c Release -- --solver gpu --scenario volcano --size 1920x1024 --scale 1

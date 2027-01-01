@@ -39,6 +39,7 @@ public readonly struct Roll(ushort bits)
     public bool RustsInSalt => (bits >> 6 & 63) == 0;
     public bool Drinks => (bits >> 6 & 15) == 0;
     public bool Grows(byte rarity) => (bits >> 6 & rarity) == 0;
+    public bool Clones => (bits >> 6 & 15) == 0;
     public bool Sets => (bits >> 3) == 0;
     public int Shade => bits >> 15;
     public bool Convection => (bits >> 13 & 1) != 0;

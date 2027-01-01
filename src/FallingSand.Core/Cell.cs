@@ -83,6 +83,32 @@ public static class ElementId
     public const byte FanUp = 41;
     public const byte FanDown = 42;
 
+    // The elements from here on follow The Powder Toy.
+
+    /// <summary>Fills the empty space around it with copies of one element. See <see cref="Core.Clone"/>.</summary>
+    public const byte Clone = 43;
+
+    /// <summary>Swallows whatever moves into it.</summary>
+    public const byte Void = 44;
+
+    public const byte Diamond = 45;
+    public const byte Insulator = 46;
+
+    /// <summary>Takes sparks from any conductor except <see cref="NSilicon"/>. The two side by side are a diode.</summary>
+    public const byte PSilicon = 47;
+
+    public const byte NSilicon = 48;
+    public const byte Coal = 49;
+
+    /// <summary>What coal breaks into.</summary>
+    public const byte BrokenCoal = 50;
+
+    public const byte Wax = 51;
+    public const byte MoltenWax = 52;
+    public const byte LiquidNitrogen = 53;
+    public const byte Thermite = 54;
+    public const byte Titanium = 55;
+
     /// <summary>Built-in ids are below this, which is what fits in the fast solvers' cells.</summary>
     public const int Limit = 64;
 }
@@ -153,6 +179,22 @@ public static class Charge
     public const int Spent = 4;
 
     public static bool IsLive(int charge) => charge > Spent;
+}
+
+/// <summary>
+/// What a clone copies. The element id is stored where solids have no use for the bits: the lower five in
+/// <see cref="Cell.Vx"/>, which may therefore be -16 here, and the sixth in the shade. 0 means nothing yet.
+/// </summary>
+public static class Clone
+{
+    public static byte SourceOf(in Cell clone) => (byte)(clone.Vx & 31 | clone.Shade << 5);
+
+    /// <summary>A clone that makes copies of <paramref name="source"/>.</summary>
+    public static Cell Of(byte source, short heat = 0) =>
+        new(ElementId.Clone, source >> 5, heat) { Vx = (sbyte)((source & 31) - (source & 16) * 2) };
+
+    /// <summary>Whether a clone can be told to copy the element. By itself it only picks up what moves.</summary>
+    public static bool CanCopy(byte element) => element is not (ElementId.Empty or ElementId.Clone or ElementId.Void or ElementId.Switch);
 }
 
 /// <summary>

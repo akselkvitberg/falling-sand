@@ -3,7 +3,7 @@ namespace FallingSand.Core;
 /// <summary>Starting worlds shared by the game, the tests and the benchmarks.</summary>
 public static class Scenarios
 {
-    public static readonly string[] Names = ["storm", "hourglass", "dam", "beach", "volcano", "forest", "kettle", "foundry", "saltworks", "demolition", "circuit", "garden", "acid", "workshop", "fans"];
+    public static readonly string[] Names = ["storm", "hourglass", "dam", "beach", "volcano", "forest", "kettle", "foundry", "saltworks", "demolition", "circuit", "garden", "acid", "workshop", "fans", "machines"];
 
     public static Cell[] Create(string name, int width, int height, int seed = 1)
     {
@@ -252,6 +252,42 @@ public static class Scenarios
                 painter.Fill(ElementId.FanRight, cabin, cabinTop + shell, blades, cabinHeight - 2 * shell);
                 painter.Fill(ElementId.Switch, cabin, cabinTop - height / 32, blades, height / 32 + shell, shade: 0);
                 painter.Fill(ElementId.Battery, cabin, cabinTop - height / 16, blades, height / 32);
+                break;
+
+            // From left to right: a clone feeds a stream of water that a void drinks up, thermite over titanium next to
+            // coal and wax, and a battery behind two diodes, of which only the right one lets sparks through to the TNT.
+            // Liquid nitrogen drips into a pond.
+            case "machines":
+                int base2 = height * 7 / 8, unit = Math.Max(4, width / 64);
+                painter.Fill(ElementId.Diamond, 0, base2, width, height / 8);
+                painter.Fill(ElementId.Clone, width / 8, height / 8, unit, unit);
+                painter.Fill(ElementId.Water, width / 8, height / 8 - 2, unit, 2);
+                painter.Fill(ElementId.Void, width / 16, base2 - unit, width / 8, unit);
+
+                painter.Fill(ElementId.Titanium, width * 5 / 16, height / 2, width / 8, unit);
+                painter.Fill(ElementId.Thermite, width * 5 / 16, height * 3 / 8, width / 8, height / 8);
+                painter.Fill(ElementId.Fire, width * 5 / 16, height * 3 / 8 - 4, width / 8, 4);
+                painter.Fill(ElementId.Coal, width * 5 / 16, base2 - height / 8, width / 16, height / 8);
+                painter.Fill(ElementId.BrokenCoal, width * 3 / 8, base2 - height / 8, width / 16, height / 8);
+                painter.Fill(ElementId.Insulator, width * 15 / 32, height / 2, unit, base2 - height / 2);
+                painter.Fill(ElementId.Wax, width * 9 / 32, height * 5 / 8, unit, base2 - height * 5 / 8);
+
+                painter.Fill(ElementId.Water, width / 2 + unit, base2 - height / 8, width / 8, height / 8);
+                painter.Fill(ElementId.Wall, width * 5 / 8 + unit, base2 - height / 6, unit, height / 6);
+                painter.Fill(ElementId.LiquidNitrogen, width / 2 + 2 * unit, height / 4, width / 12, height / 12);
+
+                int row = height / 2, middle = width * 13 / 16;
+                painter.Fill(ElementId.Battery, middle, row, unit, unit);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    byte near = side > 0 ? ElementId.PSilicon : ElementId.NSilicon, far = side > 0 ? ElementId.NSilicon : ElementId.PSilicon;
+                    int At(int step) => middle + side * step * unit;
+                    painter.Fill(ElementId.Copper, At(1), row, unit, unit);
+                    painter.Fill(near, At(2), row, unit, unit);
+                    painter.Fill(far, At(3), row, unit, unit);
+                    painter.Fill(ElementId.Copper, At(4), row, unit, unit);
+                    painter.Fill(ElementId.Tnt, At(4), row + unit, unit, 2 * unit);
+                }
                 break;
 
             default:
