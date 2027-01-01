@@ -62,6 +62,16 @@ public sealed class ContactRules(ElementSet elements)
         }
     }
 
+    /// <summary>Air pressure breaks the cell, and pushes the piece towards the side with less.</summary>
+    public void Crack(ref Cell cell, int strain, int pushX, int pushY, Roll roll)
+    {
+        Material material = elements[cell].Material;
+        if (material.Strength == 0 || strain < material.Strength * AirRules.PressureUnit || !roll.Cracks) return;
+        Become(ref cell, material.BreaksInto);
+        bool isSideways = Math.Abs(pushX) >= Math.Abs(pushY);
+        Throw(ref cell, !isSideways, Math.Sign(isSideways ? pushX : pushY) * AirRules.CrackSpeed);
+    }
+
     /// <summary>What hits stops, and the broken piece flies on, one step slower.</summary>
     private void Break(ref Cell self, ref Cell other, bool isVertical, int direction, Roll roll)
     {

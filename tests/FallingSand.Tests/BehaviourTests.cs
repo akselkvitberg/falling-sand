@@ -188,7 +188,7 @@ public class ExtensionTests : WorldTests
     [Fact]
     public void New_elements_and_reactions_need_no_solver_changes()
     {
-        const byte acid = 40, salt = 41;
+        const byte acid = 60, salt = 61;
         var elements = ElementSet.CreateDefault()
             .Add(new Material(acid, "Acid", Kind.Liquid) { Density = 1100, TerminalSpeed = 10, SlideSpeed = 5 })
             .Add(new Material(salt, "Salt", Kind.Powder) { Density = 1500, TerminalSpeed = 15, SlideSpeed = 2 })

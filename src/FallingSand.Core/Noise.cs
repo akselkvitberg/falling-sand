@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace FallingSand.Core;
 
-public enum PassId { Forces, Vertical0, Vertical1, Diagonal, Horizontal0, Horizontal1 }
+public enum PassId { Forces, Vertical0, Vertical1, Diagonal, Horizontal0, Horizontal1, Crack }
 
 /// <summary>
 /// Stateless randomness: a hash of position and time. Every solver, thread and GPU core computes the

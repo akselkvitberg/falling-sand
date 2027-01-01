@@ -76,6 +76,18 @@ None of these worlds contains a new element, so this is the price of the room al
 Warm worlds pay most, as the heat now shares its 16 bits. One thread sometimes ran forest and demolition another 20% slower for a whole run, which the old code did not.
 The reason for that is not known.
 
+### Version 6: fans, air tools and cracking
+
+Old and new code ran in turns. None of these worlds contains a fan. Averages in milliseconds per tick:
+
+| Scenario | 1 thread, 1024x1024 | GPU, 2048x2048 |
+|---|--:|--:|
+| storm | 5.06 to 5.16 | 1.71 to 1.72 |
+| volcano | 1.21 to 1.21 | 0.517 to 0.521 |
+| demolition | 1.02 to 1.04 | 0.388 to 0.393 |
+
+That is at most 2%, which is within the noise. With all threads, rounds differed too much from each other to show a difference that small.
+
 ## Frame time
 
 Measured with version 2, so expect somewhat more now. Four ticks plus copying the picture out, median and 95th percentile. A 60 fps frame lasts 16.7 ms, and drawing comes on top.
@@ -96,13 +108,14 @@ at 3840x2176 on the CPU solver. The GPU has slow outliers that were not investig
 - **The JIT needs pauses.** It recompiles busy methods in the background, in two rounds, and waits for a quiet moment before each. Until then code can run
   up to ten times slower. The benchmark now warms up in three rounds with pauses. Older figures were measured without this.
 - **Core type matters.** A P-core is almost three times as fast as an E-core here, and Windows decides which one a thread
-  gets. Two threads even measured slower than one, so no scaling table is included.
+  gets. The same one-thread run took 1.2 or 2.4 ms, depending on that, so compare versions with the program tied to the P-cores.
+  Two threads even measured slower than one, so no scaling table is included.
 - The frame times come from a single run each.
 
 ## Correctness
 
-Both fast solvers match the readable solver in every field of every cell, and in the wind: 13 scenarios, 7 world sizes and batch lengths each,
-1200 ticks, plus random edits, random mixtures of all elements at random temperatures, resting pillars, slow reactions in a world at rest and fading wind. To check the tests themselves,
+Both fast solvers match the readable solver in every field of every cell, and in the wind and the air pressure: 14 scenarios, 7 world sizes and batch lengths each,
+1200 ticks, plus random edits, random mixtures of all elements at random temperatures, resting pillars, slow reactions in a world at rest, fading wind and pushes to the air that break things at rest. To check the tests themselves,
 bugs were introduced on purpose: letting warm chunks sleep, leaving heat behind when a grain slides, running past a move of the air
 (CPU and GPU), stopping the wind too early, a GPU rim that is too thin, blasts that do not push sideways, metal that
 solidifies in mid-air, counting settled grains as moving air, and three mistakes in how blasts and debris break things (CPU and GPU),

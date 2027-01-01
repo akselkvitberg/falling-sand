@@ -10,7 +10,7 @@ namespace FallingSand.Fast.Gpu;
 /// 2: hot becomes 0-5, or becomes 6-11, cold becomes 12-17, heat loss 18-31
 /// 3: hot limit 0-15, cold limit 16-31
 /// 4: new heat when hot 0-15, new heat when cold 16-31
-/// 5: ignition impact 0-3, pressure 4-6, fragility 8-11, breaks into 12-17, is debris 18
+/// 5: ignition impact 0-3, pressure 4-6, fragility 8-11, breaks into 12-17, is debris 18, strength 19-25, blows 26-29
 /// 6: acid rarity 0-7, resistance 8-15, is conductor 16, unstable 17
 /// </code>
 /// </summary>
@@ -33,7 +33,8 @@ internal static class TraitWords
             w[3] = Pair(Traits.HotLimit[id], Traits.ColdLimit[id]);
             w[4] = Pair(Traits.HotNewHeat[id], Traits.ColdNewHeat[id]);
             w[5] = Traits.IgnitionImpact[id] | (uint)Traits.Pressure[id] << 4 | (uint)Traits.Fragility[id] << 8
-                 | (uint)Traits.BreaksInto[id] << 12 | (uint)Traits.IsDebris[id] << 18;
+                 | (uint)Traits.BreaksInto[id] << 12 | (uint)Traits.IsDebris[id] << 18
+                 | (uint)Traits.Strength[id] << 19 | (uint)Traits.Blows[id] << 26;
             w[6] = Traits.AcidRarity[id] | (uint)Traits.Resistance[id] << 8 | (uint)Traits.IsConductor[id] << 16 | (uint)Traits.Unstable[id] << 17;
         }
         return words;

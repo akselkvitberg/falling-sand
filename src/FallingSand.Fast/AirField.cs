@@ -24,7 +24,7 @@ internal sealed unsafe class AirField : IDisposable
     /// <summary>Added pressure is summed up in the upper byte of a lane, filled cells in the lower.</summary>
     private const int PressureShift = 8;
 
-    private static readonly Table Flags = new(Traits.Flags), Pressures = new(Traits.Pressure);
+    private static readonly Table Flags = new(Traits.Flags), Pressures = new(Traits.Pressure), Blows = new(Traits.Blows);
 
     private readonly int _columns, _rows, _stride, _taskCount;
     private readonly nuint _fieldLength;
@@ -36,11 +36,14 @@ internal sealed unsafe class AirField : IDisposable
 
     private readonly ChunkMap _chunks;
     private readonly Func<int, Row> _rowAt;
+    private readonly Action<int, int, int, int> _crack;
     private readonly Action<int> _gather, _updatePressure, _updateSpeed, _updateWind;
     private int _hasSources, _isMoving;
 
-    public AirField(int columns, int rows, ChunkMap chunks, Func<int, Row> rowAt)
+    /// <param name="crack">Called from many threads with column, row, and the push to the right and down, where the strain could break something.</param>
+    public AirField(int columns, int rows, ChunkMap chunks, Func<int, Row> rowAt, Action<int, int, int, int> crack)
     {
+        _crack = crack;
         _columns = columns;
         _rows = rows;
         _stride = columns + 2 * Lanes.Count;
@@ -154,6 +157,12 @@ internal sealed unsafe class AirField : IDisposable
         heat += packedHeat >> 4;
         momentumX += filled & HasBit(flags, (int)Flag.Movable) & cell << 5 >> 11; // Solids keep other things there.
         momentumY += filled & Unsettle(cell, filled) >> PackedCell.VyShift;
+        if (T.IsWide)
+        {
+            V blows = Lookup(Blows, ids) & GreaterThan(cell << 5 >> 11, V.Zero), force = N(AirRules.FanForce);
+            momentumX += (HasBit(blows, Traits.BlowsRight) & force) - (HasBit(blows, Traits.BlowsLeft) & force);
+            momentumY += (HasBit(blows, Traits.BlowsDown) & force) - (HasBit(blows, Traits.BlowsUp) & force);
+        }
         counts += (filled & N(1)) + (Lookup(Pressures, ids) << PressureShift);
     }
 
@@ -220,8 +229,28 @@ internal sealed unsafe class AirField : IDisposable
             {
                 ToWind(Load(_speedX + at) + Load(_speedX + at + 1)).Store(_windX + at);
                 ToWind(Load(_speedY + at) + Load(_speedY + at + _stride)).Store(_windY + at);
+
+                V pushX = Load(_pressure + at - 1) - Load(_pressure + at + 1);
+                V pushY = Load(_pressure + at - _stride) - Load(_pressure + at + _stride);
+                V strained = GreaterThan(Max(Abs(pushX), Abs(pushY)), N(Traits.LeastStrain - 1));
+                if (strained == V.Zero) continue;
+                for (int lane = 0; lane < Lanes.Count; lane++)
+                    if (strained[lane] != 0) _crack((int)(at - row) + lane, y, pushX[lane], pushY[lane]);
             }
         }
+    }
+
+    public short PressureAt(int x, int y) => _pressure[(nint)y * _stride + x];
+
+    /// <summary>Changes the air from outside. The world edges stay closed.</summary>
+    public void Push(AirPush push)
+    {
+        if (push.X < 0 || push.X >= _columns || push.Y < 0 || push.Y >= _rows) return;
+        nint at = (nint)push.Y * _stride + push.X;
+        _pressure[at] = (short)AirRules.Clamp(_pressure[at] + push.Pressure);
+        if (push.X > 0) _speedX[at] = (short)AirRules.Clamp(_speedX[at] + push.SpeedX);
+        if (push.Y > 0) _speedY[at] = (short)AirRules.Clamp(_speedY[at] + push.SpeedY);
+        _isMoving = 1;
     }
 
     public Wind WindAt(int x, int y) => HasWind

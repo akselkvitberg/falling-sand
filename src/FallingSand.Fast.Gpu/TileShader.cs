@@ -213,7 +213,9 @@ internal readonly partial struct TileShader(
     }
 
     /// <summary>Must equal Core.Noise.At(Core.Noise.RowSeed(...), x).</summary>
-    private int Noise(int2 world, uint tick, uint pass)
+    private int Noise(int2 world, uint tick, uint pass) => NoiseAt(seed, world, tick, pass);
+
+    internal static int NoiseAt(uint seed, int2 world, uint tick, uint pass)
     {
         uint row = Mix(seed + (uint)world.Y * 0x9E3779B1u + tick * 0x85EBCA6Bu + pass * 0xC2B2AE35u);
         uint h = ((uint)world.X + row) & 0xFFFF;

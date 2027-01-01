@@ -28,7 +28,7 @@ public sealed record Options
           --size 640x384                both multiples of 64
           --scale 2                     screen pixels per cell
           --ticks 4                     simulation ticks per frame
-          --view elements|heat|air
+          --view elements|heat|wind|pressure
           --snapshots <folder>          write PNG files and exit
         """;
 

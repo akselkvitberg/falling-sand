@@ -6,6 +6,10 @@ namespace FallingSand.Game;
 /// <summary>Describes a cell in words.</summary>
 public static class Readout
 {
+    /// <summary>Air pressure in the unit that <see cref="Core.Material.Strength"/> uses, or nothing where it is normal.</summary>
+    public static string ForPressure(int pressure) =>
+        pressure / AirRules.PressureUnit is var units and not 0 ? string.Create(CultureInfo.InvariantCulture, $"    pressure {units:+0;-0}") : "";
+
     public static string For(in Cell cell)
     {
         Core.Material material = Materials.Get(cell.Element);

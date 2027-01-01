@@ -33,6 +33,18 @@ public static class Traits
     public static readonly byte[] IgnitionImpact = Bytes(m => m.IgnitionImpact);
     public static readonly byte[] Pressure = Bytes(m => m.Pressure);
 
+    /// <summary>Directions in <see cref="Blows"/>.</summary>
+    public const int BlowsRight = 1, BlowsLeft = 2, BlowsDown = 4, BlowsUp = 8;
+
+    public static readonly byte[] Blows = Bytes(m => (byte)(
+        (m.Blows.X > 0 ? BlowsRight : m.Blows.X < 0 ? BlowsLeft : 0) | (m.Blows.Y > 0 ? BlowsDown : m.Blows.Y < 0 ? BlowsUp : 0)));
+
+    /// <summary>In units of <see cref="AirRules.PressureUnit"/>.</summary>
+    public static readonly byte[] Strength = Bytes(m => m.Strength);
+
+    /// <summary>The smallest difference in pressure that breaks anything.</summary>
+    public static readonly int LeastStrain = Materials.All.Where(m => m.Strength > 0).Min(m => m.Strength) * AirRules.PressureUnit;
+
     public static readonly byte[] BreaksInto = Bytes(m => m.BreaksInto);
     public static readonly byte[] Fragility = Bytes(m => m.Fragility);
     public static readonly byte[] IsDebris = Bytes(m => (byte)(m.IsDebris ? 1 : 0));

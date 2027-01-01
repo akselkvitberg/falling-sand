@@ -77,6 +77,12 @@ public static class ElementId
     /// <summary>Flammable gas.</summary>
     public const byte Gas = 38;
 
+    /// <summary>Blows as long as it gets sparks. There is one element for each direction.</summary>
+    public const byte FanRight = 39;
+    public const byte FanLeft = 40;
+    public const byte FanUp = 41;
+    public const byte FanDown = 42;
+
     /// <summary>Built-in ids are below this, which is what fits in the fast solvers' cells.</summary>
     public const int Limit = 64;
 }

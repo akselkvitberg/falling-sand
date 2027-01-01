@@ -24,6 +24,12 @@ public interface ISimulation : IDisposable
     /// <summary>Copies out the wind, one value per block of 4x4 cells, row by row.</summary>
     void SaveWind(Span<Wind> wind);
 
+    /// <summary>Copies out the air pressure, arranged like the wind. Zero is normal.</summary>
+    void SavePressure(Span<short> pressure);
+
+    /// <summary>Changes the air. Grains feel it when the air next moves on. Air cells outside the world are ignored.</summary>
+    void PushAir(ReadOnlySpan<AirPush> pushes);
+
     /// <summary>Writes one RGBA pixel per cell, looked up by <see cref="Cell.PaletteIndex"/>.</summary>
     void Render(Span<uint> pixels, ReadOnlySpan<uint> palette);
 }

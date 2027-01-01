@@ -164,6 +164,10 @@ public sealed unsafe class GpuSimulation : ISimulation
         context.Barrier(_airSpeeds);
         context.For(_airColumns, _airRows, new WindShader(_airSpeeds, _winds, _airColumns, _airRows));
         context.Barrier(_winds);
+        context.For(_airColumns, _airRows, new CrackShader(
+            _cells.Front, _heat.Front, _airPressures, _traits, _airColumns, _airRows, _seed, (uint)Tick));
+        context.Barrier(_cells.Front);
+        context.Barrier(_heat.Front);
     }
 
     private void MoveCells(in ComputeContext context, int ticks)
@@ -209,6 +213,31 @@ public sealed unsafe class GpuSimulation : ISimulation
         ArgumentOutOfRangeException.ThrowIfNotEqual(wind.Length, _airColumns * _airRows);
         int2[] values = _winds.ToArray();
         for (int i = 0; i < values.Length; i++) wind[i] = new Wind((sbyte)values[i].X, (sbyte)values[i].Y);
+    }
+
+    public void SavePressure(Span<short> pressure)
+    {
+        ArgumentOutOfRangeException.ThrowIfNotEqual(pressure.Length, _airColumns * _airRows);
+        int[] values = _airPressures.ToArray();
+        for (int i = 0; i < values.Length; i++) pressure[i] = (short)values[i];
+    }
+
+    /// <summary>Takes the air to system memory and back, which is fast enough for a few times per frame.</summary>
+    public void PushAir(ReadOnlySpan<AirPush> pushes)
+    {
+        if (pushes.IsEmpty) return;
+        int[] pressures = _airPressures.ToArray();
+        int2[] speeds = _airSpeeds.ToArray();
+        foreach (AirPush push in pushes)
+        {
+            if (push.X < 0 || push.X >= _airColumns || push.Y < 0 || push.Y >= _airRows) continue;
+            int index = push.Y * _airColumns + push.X;
+            pressures[index] = AirRules.Clamp(pressures[index] + push.Pressure);
+            if (push.X > 0) speeds[index].X = AirRules.Clamp(speeds[index].X + push.SpeedX);
+            if (push.Y > 0) speeds[index].Y = AirRules.Clamp(speeds[index].Y + push.SpeedY);
+        }
+        _airPressures.CopyFrom(pressures);
+        _airSpeeds.CopyFrom(speeds);
     }
 
     public void Render(Span<uint> pixels, ReadOnlySpan<uint> palette)

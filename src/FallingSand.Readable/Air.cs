@@ -4,7 +4,7 @@ namespace FallingSand.Readable;
 
 /// <summary>
 /// The air: pressure in the middle of each air cell, and air speed on the sides between them. Air is
-/// pushed by heat, by moving grains and by flames, and is stopped by filled cells.
+/// pushed by heat, by moving grains, by fans and by flames, and is stopped by filled cells.
 /// </summary>
 public sealed class Air(int columns, int rows)
 {
@@ -18,6 +18,9 @@ public sealed class Air(int columns, int rows)
     private readonly int[] _speedX = new int[columns * rows];
     private readonly int[] _speedY = new int[columns * rows];
 
+    // What grains feel. It follows the speeds only when the air moves on.
+    private readonly Wind[] _wind = new Wind[columns * rows];
+
     public int Columns => columns;
     public int Rows => rows;
 
@@ -26,14 +29,26 @@ public sealed class Air(int columns, int rows)
         Array.Clear(_pressure);
         Array.Clear(_speedX);
         Array.Clear(_speedY);
+        Array.Clear(_wind);
     }
 
     public void SetSource(int x, int y, Source source) => _sources[y * columns + x] = source;
 
+    /// <summary>Zero outside the world.</summary>
+    public int PressureAt(int x, int y) => x >= 0 && x < columns && y >= 0 && y < rows ? _pressure[y * columns + x] : 0;
+
+    /// <summary>Changes the air from outside. The world edges stay closed.</summary>
+    public void Push(AirPush push)
+    {
+        if (push.X < 0 || push.X >= columns || push.Y < 0 || push.Y >= rows) return;
+        int index = push.Y * columns + push.X;
+        _pressure[index] = AirRules.Clamp(_pressure[index] + push.Pressure);
+        if (push.X > 0) _speedX[index] = AirRules.Clamp(_speedX[index] + push.SpeedX);
+        if (push.Y > 0) _speedY[index] = AirRules.Clamp(_speedY[index] + push.SpeedY);
+    }
+
     /// <summary>The wind that grains inside an air cell feel.</summary>
-    public Wind WindAt(int x, int y) => new(
-        AirRules.ToWind(SpeedX(x, y), SpeedX(x + 1, y)),
-        AirRules.ToWind(SpeedY(x, y), SpeedY(x, y + 1)));
+    public Wind WindAt(int x, int y) => _wind[y * columns + x];
 
     public void Step()
     {
@@ -44,6 +59,12 @@ public sealed class Air(int columns, int rows)
         for (int y = 0; y < rows; y++)
             for (int x = 0; x < columns; x++)
                 UpdateSpeed(x, y);
+
+        for (int y = 0; y < rows; y++)
+            for (int x = 0; x < columns; x++)
+                _wind[y * columns + x] = new Wind(
+                    AirRules.ToWind(SpeedX(x, y), SpeedX(x + 1, y)),
+                    AirRules.ToWind(SpeedY(x, y), SpeedY(x, y + 1)));
     }
 
     /// <summary>Pressure drops where air flows out, and rises where it flows in or where there are flames and blasts.</summary>

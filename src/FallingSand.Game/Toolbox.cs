@@ -3,11 +3,20 @@ using Raylib_cs;
 
 namespace FallingSand.Game;
 
-/// <summary>What the left mouse button does: places an element, or changes the temperature.</summary>
+/// <summary>What the left mouse button does: places an element, or changes the temperature or the air.</summary>
 public sealed record Tool(string Name, string Hint, byte Element = ElementId.Empty, int HeatChange = 0)
 {
     /// <summary>Opens or closes the switch that is clicked, instead of painting.</summary>
     public bool FlipsSwitches { get; init; }
+
+    /// <summary>Pressure added to the air under the brush, per frame.</summary>
+    public int Pressure { get; init; }
+
+    /// <summary>Pushes the air along with the mouse.</summary>
+    public bool MakesWind { get; init; }
+
+    /// <summary>Changes the air instead of the cells.</summary>
+    public bool ActsOnAir => Pressure != 0 || MakesWind;
 
     /// <summary>Keyboard shortcut, if it has one.</summary>
     public KeyboardKey Key { get; init; } = KeyboardKey.Null;
@@ -26,6 +35,13 @@ public sealed record ToolGroup(string Name, Tool[] Tools);
 public static class Toolbox
 {
     public static readonly Tool Eraser = new("Eraser", "Removes everything. The right mouse button does this too.") { Key = KeyboardKey.E };
+
+    /// <summary>One for each direction. The panel shows one of them, and picking it again turns it to the next.</summary>
+    public static readonly Tool[] Fans =
+    [
+        .. from element in new[] { ElementId.FanRight, ElementId.FanDown, ElementId.FanLeft, ElementId.FanUp }
+           select Of(element, "Blows while it gets sparks. Click again to turn it. Thick fans tear walls apart, so build around them in copper.", KeyboardKey.D),
+    ];
 
     public static readonly ToolGroup[] Groups =
     [
@@ -53,11 +69,11 @@ public static class Toolbox
         ]),
         new("Solids",
         [
-            Of(ElementId.Wall, "Stays put, until a blast breaks it.", KeyboardKey.Three),
+            Of(ElementId.Wall, "Stays put, until a blast or very high air pressure breaks it.", KeyboardKey.Three),
             Of(ElementId.Wood, "Burns above 250 degrees. Blasts splinter it.", KeyboardKey.Six),
             Of(ElementId.Plant, "Drinks water and grows. Burns.", KeyboardKey.P),
-            Of(ElementId.Concrete, "Stays put, until a blast breaks it. Acid eats it slowly."),
-            Of(ElementId.Glass, "Acid cannot eat it, but blasts break it easily."),
+            Of(ElementId.Concrete, "Stays put, until a blast or extreme air pressure breaks it. Acid eats it slowly."),
+            Of(ElementId.Glass, "Acid cannot eat it, but blasts and high air pressure break it easily."),
             Of(ElementId.Ice, "Cools its surroundings and melts to water.", KeyboardKey.Nine),
         ]),
         new("Gases",
@@ -80,6 +96,7 @@ public static class Toolbox
             Of(ElementId.Battery, "Sends sparks into any metal it touches.", KeyboardKey.B),
             Of(ElementId.Switch, "A wire you can interrupt. Green is closed, red is open.", KeyboardKey.K),
             new Tool("Flip switch", "Click a switch to open or close it.", ElementId.Switch) { Key = KeyboardKey.X, FlipsSwitches = true },
+            Fans[0],
         ]),
         new("Explosives",
         [
@@ -92,6 +109,9 @@ public static class Toolbox
         [
             new Tool("Heat", "Warms up what is there.", HeatChange: 25 * Heat.UnitsPerDegree) { Key = KeyboardKey.Q },
             new Tool("Cool", "Cools down what is there.", HeatChange: -10 * Heat.UnitsPerDegree) { Key = KeyboardKey.W },
+            new Tool("Blow", "Presses air together, so that it rushes out. Bursts closed rooms.") { Key = KeyboardKey.O, Pressure = 1500 },
+            new Tool("Suck", "Thins the air, so that it rushes in from all sides.") { Key = KeyboardKey.U, Pressure = -1500 },
+            new Tool("Wind", "Drag to push the air that way.") { Key = KeyboardKey.J, MakesWind = true },
             Eraser,
         ]),
     ];
@@ -126,6 +146,7 @@ public static class ScenarioHints
         "garden" => "Seedlings drink from a pond and grow.",
         "acid" => "Acid eats what it can, and iron rusts in fresh and salt water.",
         "workshop" => "Mud, concrete and glass are made. Close the red switch to light a room full of gas.",
+        "fans" => "Fans hold dust up and blow it aside. Close the red switch to press air against a window.",
         Empty => "Nothing at all. Build your own.",
         _ => "",
     };

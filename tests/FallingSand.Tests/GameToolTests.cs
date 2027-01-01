@@ -202,3 +202,33 @@ public class EditingToolTests : WorldTests
     public void The_readout_describes_a_cell(byte element, int shade, int vx, int celsius, string expected) =>
         Assert.Equal(expected, Readout.For(new Cell(element, shade, Heat.FromCelsius(celsius)) { Vx = (sbyte)vx }));
 }
+
+public class AirBrushTests
+{
+    private static Tool Named(string name) => Toolbox.All.Single(t => t.Name == name);
+
+    [Fact]
+    public void Each_air_cell_is_pushed_once()
+    {
+        AirPush[] pushes = AirBrush.Pushes(Named("Blow"), Shapes.Cells(Shape.Block, (4, 4), (11, 7), 0, 64, 64), default);
+        Assert.Equal([(1, 1), (2, 1)], pushes.Select(p => (p.X, p.Y)));
+        Assert.All(pushes, p => Assert.True(p is { Pressure: > 0, SpeedX: 0, SpeedY: 0 }));
+    }
+
+    [Fact]
+    public void Wind_follows_the_mouse_at_the_same_force_however_quickly_it_moves()
+    {
+        Assert.Empty(AirBrush.Pushes(Named("Wind"), [(8, 8)], default));
+        AirPush slow = AirBrush.Pushes(Named("Wind"), [(8, 8)], (-1, 0)).Single(), quick = AirBrush.Pushes(Named("Wind"), [(8, 8)], (-30, 0)).Single();
+        Assert.Equal(slow, quick);
+        Assert.True(slow is { SpeedX: < 0, SpeedY: 0, Pressure: 0 });
+    }
+
+    [Fact]
+    public void The_readout_shows_pressure_only_where_there_is_some()
+    {
+        Assert.Equal("", Readout.ForPressure(63));
+        Assert.Equal("    pressure +30", Readout.ForPressure(30 * AirRules.PressureUnit));
+        Assert.Equal("    pressure -2", Readout.ForPressure(-2 * AirRules.PressureUnit));
+    }
+}

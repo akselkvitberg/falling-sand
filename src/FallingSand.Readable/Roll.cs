@@ -43,6 +43,9 @@ public readonly struct Roll(ushort bits)
     public int Shade => bits >> 15;
     public bool Convection => (bits >> 13 & 1) != 0;
 
+    // Air pressure
+    public bool Cracks => (bits & 3) == 0;
+
     // Diagonal meetings
     public bool KineticSlide => (bits & 3) != 0;
     public bool StaticSlide => (bits & 15) == 0;

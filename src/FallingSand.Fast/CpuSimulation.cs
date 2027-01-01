@@ -29,7 +29,7 @@ public sealed unsafe class CpuSimulation : ISimulation
     private readonly WorkerPool _callerOnly = new(1);
     private readonly Action<int> _runBand;
     private readonly Action<int> _runSeam;
-    private int _batchTicks;
+    private int _batchTicks, _hasCracked;
     private bool _disposed;
 
     /// <param name="threads">Number of threads including the caller; 0 means one per logical processor.</param>
@@ -58,7 +58,7 @@ public sealed unsafe class CpuSimulation : ISimulation
         _cells = _allocation + _stride + 32;
         _heat = _cells + count;
         for (int y = 0; y < height; y++) new Span<short>(RowAt(y).Cells, width).Clear();
-        _air = new AirField(width / AirRules.CellSize, height / AirRules.CellSize, _chunks, RowAt);
+        _air = new AirField(width / AirRules.CellSize, height / AirRules.CellSize, _chunks, RowAt, Crack);
     }
 
     public string Name => "CPU";
@@ -94,7 +94,7 @@ public sealed unsafe class CpuSimulation : ISimulation
             // A batch never runs past the next move of the air.
             _batchTicks = Math.Min(ticks, MaxTicksPerBatch - (int)(Tick % AirRules.TicksPerStep));
             _chunks.BeginBatch();
-            if (Tick % AirRules.TicksPerStep == 0) _air.Step(_pool);
+            if (Tick % AirRules.TicksPerStep == 0) MoveAir();
             if (_chunks.ProcessedChunks > 0)
             {
                 WorkerPool pool = _chunks.ProcessedChunks < MinChunksForThreads ? _callerOnly : _pool;
@@ -104,6 +104,39 @@ public sealed unsafe class CpuSimulation : ISimulation
             _chunks.EndBatch(_batchTicks);
             Tick += _batchTicks;
             ticks -= _batchTicks;
+        }
+    }
+
+    private void MoveAir()
+    {
+        _hasCracked = 0;
+        _air.Step(_pool);
+        // What broke may have been in a chunk that was asleep, and must move in this batch already.
+        if (_hasCracked != 0) _chunks.BeginBatch();
+    }
+
+    /// <summary>Breaks what cannot withstand the pressure in one air cell: the readable solver's method of the same name.</summary>
+    private void Crack(int airX, int airY, int pushX, int pushY)
+    {
+        int strain = Math.Max(Math.Abs(pushX), Math.Abs(pushY));
+        for (int y = airY * AirRules.CellSize; y < (airY + 1) * AirRules.CellSize; y++)
+        {
+            uint seed = Noise.RowSeed(_seed, y, Tick, PassId.Crack);
+            for (int x = airX * AirRules.CellSize; x < (airX + 1) * AirRules.CellSize; x++)
+            {
+                Cell cell = PackedCell.Unpack((ushort)RowAt(y).Cells[x], RowAt(y).Heat[x]);
+                int strength = Traits.Strength[cell.Element] * AirRules.PressureUnit;
+                if (strength == 0 || strain < strength || (Noise.At(seed, x) & 3) != 0) continue;
+
+                bool isSideways = Math.Abs(pushX) >= Math.Abs(pushY);
+                var piece = new Cell(Traits.BreaksInto[cell.Element], cell.Shade, cell.Heat);
+                if (isSideways) piece.Vx = (sbyte)(Math.Sign(pushX) * AirRules.CrackSpeed);
+                else piece.Vy = (sbyte)(Math.Sign(pushY) * AirRules.CrackSpeed);
+                RowAt(y).Cells[x] = (short)PackedCell.Pack(piece);
+                RowAt(y).Heat[x] = PackedCell.PackHeat(piece);
+                _chunks.Wake(x / Kernels.ChunkSize, y / Kernels.ChunkSize);
+                Volatile.Write(ref _hasCracked, 1);
+            }
         }
     }
 
@@ -231,6 +264,20 @@ public sealed unsafe class CpuSimulation : ISimulation
         for (int y = 0; y < rows; y++)
             for (int x = 0; x < columns; x++)
                 wind[y * columns + x] = _air.WindAt(x, y);
+    }
+
+    public void SavePressure(Span<short> pressure)
+    {
+        int columns = Width / AirRules.CellSize, rows = Height / AirRules.CellSize;
+        ArgumentOutOfRangeException.ThrowIfNotEqual(pressure.Length, columns * rows);
+        for (int y = 0; y < rows; y++)
+            for (int x = 0; x < columns; x++)
+                pressure[y * columns + x] = _air.PressureAt(x, y);
+    }
+
+    public void PushAir(ReadOnlySpan<AirPush> pushes)
+    {
+        foreach (AirPush push in pushes) _air.Push(push);
     }
 
     public void Render(Span<uint> pixels, ReadOnlySpan<uint> palette)

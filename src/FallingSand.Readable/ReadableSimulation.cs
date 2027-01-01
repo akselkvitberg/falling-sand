@@ -69,6 +69,26 @@ public sealed class ReadableSimulation : ISimulation
             for (int x = 0; x < _air.Columns; x++)
                 _air.SetSource(x, y, SourceAt(x * AirRules.CellSize, y * AirRules.CellSize));
         _air.Step();
+
+        for (int y = 0; y < _air.Rows; y++)
+            for (int x = 0; x < _air.Columns; x++)
+                Crack(x, y);
+    }
+
+    /// <summary>Breaks what cannot withstand the difference in pressure between two opposite sides of an air cell.</summary>
+    private void Crack(int airX, int airY)
+    {
+        int pushX = _air.PressureAt(airX - 1, airY) - _air.PressureAt(airX + 1, airY);
+        int pushY = _air.PressureAt(airX, airY - 1) - _air.PressureAt(airX, airY + 1);
+        int strain = Math.Max(Math.Abs(pushX), Math.Abs(pushY));
+        if (strain < AirRules.PressureUnit) return;
+
+        for (int y = airY * AirRules.CellSize; y < (airY + 1) * AirRules.CellSize; y++)
+        {
+            uint row = RowSeed(y, PassId.Crack);
+            for (int x = airX * AirRules.CellSize; x < (airX + 1) * AirRules.CellSize; x++)
+                _contact.Crack(ref At(x, y), strain, pushX, pushY, RollAt(row, x));
+        }
     }
 
     /// <summary>Sums up what the 4x4 cells from (left, top) do to the air.</summary>
@@ -82,6 +102,11 @@ public sealed class ReadableSimulation : ISimulation
                 heat += cell.Heat >> 4;
                 Material material = _elements[cell].Material;
                 pressure += material.Pressure;
+                if (material.IsFan && cell.Vx > 0)
+                {
+                    momentumX += material.Blows.X * AirRules.FanForce;
+                    momentumY += material.Blows.Y * AirRules.FanForce;
+                }
                 if (material.IsThin) continue;
                 filled++;
                 if (!material.IsMovable) continue;
@@ -170,6 +195,19 @@ public sealed class ReadableSimulation : ISimulation
         for (int y = 0; y < _air.Rows; y++)
             for (int x = 0; x < _air.Columns; x++)
                 wind[y * _air.Columns + x] = _air.WindAt(x, y);
+    }
+
+    public void SavePressure(Span<short> pressure)
+    {
+        ArgumentOutOfRangeException.ThrowIfNotEqual(pressure.Length, _air.Columns * _air.Rows);
+        for (int y = 0; y < _air.Rows; y++)
+            for (int x = 0; x < _air.Columns; x++)
+                pressure[y * _air.Columns + x] = (short)_air.PressureAt(x, y);
+    }
+
+    public void PushAir(ReadOnlySpan<AirPush> pushes)
+    {
+        foreach (AirPush push in pushes) _air.Push(push);
     }
 
     public void Render(Span<uint> pixels, ReadOnlySpan<uint> palette)

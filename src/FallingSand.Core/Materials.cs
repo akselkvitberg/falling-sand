@@ -58,6 +58,17 @@ public sealed record Material(byte Id, string Name, Kind Kind)
     public byte Fragility { get; init; }
 
     /// <summary>
+    /// Breaks into <see cref="BreaksInto"/> where the air pressure on opposite sides differs by this much, in units of
+    /// <see cref="AirRules.PressureUnit"/>. At most 127. 0 withstands everything.
+    /// </summary>
+    public byte Strength { get; init; }
+
+    /// <summary>Direction in which the element blows while it holds a charge. Air passes through such elements.</summary>
+    public (sbyte X, sbyte Y) Blows { get; init; }
+
+    public bool IsFan => Blows != default;
+
+    /// <summary>
     /// Pieces of something broken: they break what they are thrown against. Their terminal speed must be below
     /// <see cref="ShockSpeed"/>, so that merely falling is harmless.
     /// </summary>
@@ -99,8 +110,8 @@ public sealed record Material(byte Id, string Name, Kind Kind)
     public bool IsMovable => Kind is Kind.Gas or Kind.Liquid or Kind.Powder;
     public bool IsFluid => Kind is Kind.Gas or Kind.Liquid;
 
-    /// <summary>Empty space and gases: they offer no resistance to whatever moves into them.</summary>
-    public bool IsThin => Kind is Kind.Empty or Kind.Gas;
+    /// <summary>Does not stop the air. Empty space and gases also offer no resistance to whatever moves into them.</summary>
+    public bool IsThin => Kind is Kind.Empty or Kind.Gas || IsFan;
 }
 
 /// <summary>The built-in materials.</summary>
@@ -169,7 +180,7 @@ public static class Materials
         },
         new(ElementId.Wall, "Wall", Kind.Solid)
         {
-            Conductivity = 5, HeatLoss = 20, BreaksInto = ElementId.Rubble, Fragility = 3, AcidRarity = 255, Glows = true,
+            Conductivity = 5, HeatLoss = 20, BreaksInto = ElementId.Rubble, Fragility = 3, Strength = 90, AcidRarity = 255, Glows = true,
         },
         new(ElementId.Rubble, "Rubble", Kind.Powder)
         {
@@ -272,7 +283,7 @@ public static class Materials
         // Glass resists acid. It melts far too hot to do so in a fire.
         new(ElementId.Glass, "Glass", Kind.Solid)
         {
-            Conductivity = 10, HeatLoss = 20, Glows = true, BreaksInto = ElementId.Sand, Fragility = 15,
+            Conductivity = 10, HeatLoss = 20, Glows = true, BreaksInto = ElementId.Sand, Fragility = 15, Strength = 30,
             WhenHot = new(Heat.FromCelsius(950), ElementId.MoltenGlass, Rarity: 31),
         },
         new(ElementId.MoltenGlass, "Molten glass", Kind.Liquid)
@@ -300,7 +311,7 @@ public static class Materials
         },
         new(ElementId.Concrete, "Concrete", Kind.Solid)
         {
-            Conductivity = 6, HeatLoss = 20, BreaksInto = ElementId.Rubble, Fragility = 1, AcidRarity = 255, Glows = true,
+            Conductivity = 6, HeatLoss = 20, BreaksInto = ElementId.Rubble, Fragility = 1, Strength = 110, AcidRarity = 255, Glows = true,
         },
 
         new(ElementId.Gas, "Gas", Kind.Gas)
@@ -309,9 +320,17 @@ public static class Materials
             WhenHot = new(Heat.FromCelsius(150), ElementId.Fire, Rarity: 7, FlameHeat),
         },
 
+        Fan(ElementId.FanRight, "Fan right", 1, 0),
+        Fan(ElementId.FanLeft, "Fan left", -1, 0),
+        Fan(ElementId.FanUp, "Fan up", 0, -1),
+        Fan(ElementId.FanDown, "Fan down", 0, 1),
+
         // Also the edge of the world, so nothing may ever change it. See ElementId.Boundary.
         new(ElementId.Switch, "Switch", Kind.Solid) { IsConductor = true },
     ];
+
+    private static Material Fan(byte id, string name, sbyte x, sbyte y) =>
+        new(id, name, Kind.Solid) { Blows = (x, y), IsConductor = true, AcidRarity = 255, HeatLoss = 10, Conductivity = 16 };
 
     private static readonly Material?[] ById = CreateIndex();
 

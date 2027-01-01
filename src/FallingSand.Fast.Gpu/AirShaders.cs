@@ -14,7 +14,7 @@ internal readonly partial struct GatherShader(
     ReadOnlyBuffer<uint> traits, int width) : IComputeShader
 {
     public const int Blocked = 256;
-    private const int CellSize = 4, BlockingCells = 8;
+    private const int CellSize = 4, BlockingCells = 8, FanForce = 300;
     private const uint Thin = 64u << 24, Movable = 1u << 24;
 
     public void Execute()
@@ -29,7 +29,13 @@ internal readonly partial struct GatherShader(
                 int heatBits = (int)(heats[index >> 1] >> shift);
                 int element = ((cell & 31) | (heatBits & 1) << 5) * TraitWords.WordsPerElement;
                 heat += heatBits << 16 >> 20;
-                added += (int)(traits[element + 5] >> 4 & 7);
+                uint more = traits[element + 5];
+                added += (int)(more >> 4 & 7);
+                if (more >> 26 != 0 && cell << 21 >> 27 > 0)
+                {
+                    momentumX += ((int)(more >> 26 & 1) - (int)(more >> 27 & 1)) * FanForce;
+                    momentumY += ((int)(more >> 28 & 1) - (int)(more >> 29 & 1)) * FanForce;
+                }
                 if ((traits[element] & Thin) == 0)
                 {
                     filled++;
@@ -119,4 +125,45 @@ internal readonly partial struct WindShader(
         int below = ThreadIds.Y + 1 < rows ? speeds[index + columns].Y : 0;
         winds[index] = Hlsl.Clamp((speeds[index] + new int2(right, below)) / 512, -15, 15);
     }
+}
+
+/// <summary>Breaks what cannot withstand the pressure: the readable solver's Crack, one air cell per thread. It works in place.</summary>
+[ThreadGroupSize(8, 8, 1)]
+[GeneratedComputeShaderDescriptor]
+internal readonly partial struct CrackShader(
+    ReadWriteBuffer<uint> cells, ReadWriteBuffer<uint> heats, ReadWriteBuffer<int> pressures, ReadOnlyBuffer<uint> traits,
+    int columns, int rows, uint seed, uint tick) : IComputeShader
+{
+    private const int CellSize = 4, PressureUnit = 64, CrackSpeed = 8, Pass = 6;
+
+    public void Execute()
+    {
+        int2 push = new int2(
+            PressureAt(ThreadIds.X - 1, ThreadIds.Y) - PressureAt(ThreadIds.X + 1, ThreadIds.Y),
+            PressureAt(ThreadIds.X, ThreadIds.Y - 1) - PressureAt(ThreadIds.X, ThreadIds.Y + 1));
+        int2 size = Hlsl.Abs(push);
+        int strain = Hlsl.Max(size.X, size.Y);
+        if (strain < PressureUnit) return;
+        int speed = size.X >= size.Y ? (Hlsl.Sign(push.X) * CrackSpeed & 31) << 6 : (Hlsl.Sign(push.Y) * CrackSpeed & 31) << 11;
+
+        for (int y = ThreadIds.Y * CellSize; y < (ThreadIds.Y + 1) * CellSize; y++)
+            for (int x = ThreadIds.X * CellSize; x < (ThreadIds.X + 1) * CellSize; x++)
+            {
+                // The two cells of a buffer element lie in the same air cell, so no other thread writes it.
+                int index = y * columns * CellSize + x, shift = (index & 1) * 16;
+                uint cell = cells[index >> 1] >> shift & 0xFFFF, heat = heats[index >> 1] >> shift & 0xFFFF;
+                uint more = traits[(int)((cell & 31) | (heat & 1) << 5) * TraitWords.WordsPerElement + 5];
+                int strength = (int)(more >> 19 & 127) * PressureUnit;
+                if (strength == 0 || strain < strength || (TileShader.NoiseAt(seed, new int2(x, y), tick, Pass) & 3) != 0) continue;
+
+                uint piece = more >> 12 & 63;
+                cell = (cell & 32) | (piece & 31) | (uint)speed;
+                heat = (heat & 0xFFFE) | piece >> 5;
+                uint other = 0xFFFF0000u >> shift;
+                cells[index >> 1] = (cells[index >> 1] & other) | cell << shift;
+                heats[index >> 1] = (heats[index >> 1] & other) | heat << shift;
+            }
+    }
+
+    private int PressureAt(int x, int y) => x >= 0 && x < columns && y >= 0 && y < rows ? pressures[y * columns + x] : 0;
 }

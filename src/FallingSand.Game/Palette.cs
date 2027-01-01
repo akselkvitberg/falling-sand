@@ -57,6 +57,7 @@ public static class Palette
         Set(ElementId.WetConcrete, 0x7C7B75, 0x86857E);
         Set(ElementId.Concrete, 0x9A9A96, 0xA3A39F);
         Set(ElementId.Gas, 0x4C5A3C, 0x586846);
+        foreach (byte fan in new[] { ElementId.FanRight, ElementId.FanLeft, ElementId.FanUp, ElementId.FanDown }) Set(fan, 0x3E7F80, 0x4A9091);
         Set(ElementId.Blast, 0xFFF0B0, 0xFFFFFF);
         return colors;
     }

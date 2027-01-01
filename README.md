@@ -12,8 +12,8 @@ All three follow the same rules and produce **identical worlds, cell for cell**.
 
 Sand, dust and stone pile up, water flows, freezes and boils, oil and wood burn, lava turns to stone in water. Metals conduct heat
 and can be melted and cast, and glow when hot. Batteries send sparks through wires, which heat iron and set off TNT. Plants drink and grow, acid eats, iron rusts,
-salt dissolves, sand melts to glass, cement and water set into concrete, gas burns in a flash, and explosives blow craters and break walls. Every cell has a temperature, and heat drives a simulated
-wind that carries dust, steam and flames.
+salt dissolves, sand melts to glass, cement and water set into concrete, gas burns in a flash, explosives blow craters and break walls, and fans blow while they get sparks. Every cell has a temperature, and heat drives a simulated
+wind that carries dust, steam and flames. Where the air pressure gets too high, windows and walls burst.
 
 ## Run
 
@@ -24,11 +24,11 @@ dotnet run --project src/FallingSand.Game -c Release
 Pick elements, scenario, view, speed and solver in the panel on the right. Point at a button for an explanation. Paint with the left
 mouse button, erase with the right one, and change the brush size with the wheel. Most buttons show their keyboard shortcut.
 
-Draw freehand, or drag out lines, frames and blocks; Shift makes them straight or square. What is under the mouse, and how warm it is, is shown in
-the top left corner. Ctrl+Z takes the whole world back to just before your last change, and Ctrl+Y returns. Ctrl+S saves the world to a file and Ctrl+O
+Draw freehand, or drag out lines, frames and blocks; Shift makes them straight or square. What is under the mouse, how warm it is and the air pressure there are shown in
+the top left corner. The tools Blow, Suck and Wind move the air itself. Ctrl+Z takes the whole world back to just before your last change, and Ctrl+Y returns. Ctrl+S saves the world to a file and Ctrl+O
 opens one, as does dropping it on the window or starting the game with `--world <file>`. The wind is not saved: the air starts out still.
 
-Changing the solver moves the running world over to it. Good starting points are the scenarios `volcano`, `foundry`, `demolition`, `circuit` and `workshop` (in the last two, press X and click the red switch). Other settings:
+Changing the solver moves the running world over to it. Good starting points are the scenarios `volcano`, `foundry`, `demolition`, `circuit`, `workshop` and `fans` (in the last three, press X and click the red switch). Other settings:
 
 ```powershell
 dotnet run --project src/FallingSand.Game -c Release -- --solver gpu --scenario volcano --size 1920x1024 --scale 1
@@ -58,7 +58,7 @@ Needs Windows, the .NET 11 SDK, a processor with AVX2 and a DirectX 12 GPU.
 In the readable solver an element is a set of numbers, and a reaction is a line of data:
 
 ```csharp
-const byte lye = 40, soap = 41;
+const byte lye = 60, soap = 61;
 
 var elements = ElementSet.CreateDefault()
     .Add(new Material(lye, "Lye", Kind.Liquid) { Density = 1100, TerminalSpeed = 10, SlideSpeed = 5 })

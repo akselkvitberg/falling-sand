@@ -3,7 +3,7 @@ namespace FallingSand.Core;
 /// <summary>Starting worlds shared by the game, the tests and the benchmarks.</summary>
 public static class Scenarios
 {
-    public static readonly string[] Names = ["storm", "hourglass", "dam", "beach", "volcano", "forest", "kettle", "foundry", "saltworks", "demolition", "circuit", "garden", "acid", "workshop"];
+    public static readonly string[] Names = ["storm", "hourglass", "dam", "beach", "volcano", "forest", "kettle", "foundry", "saltworks", "demolition", "circuit", "garden", "acid", "workshop", "fans"];
 
     public static Cell[] Create(string name, int width, int height, int seed = 1)
     {
@@ -222,6 +222,36 @@ public static class Scenarios
                 painter.Fill(ElementId.Battery, room + plank, floor - plank - height / 32, width / 40, height / 32);
                 painter.Fill(ElementId.Switch, room + plank + width / 40, floor - plank - height / 32, width / 32, height / 32, shade: 0);
                 painter.Fill(ElementId.Copper, room + plank + width / 40 + width / 32, floor - plank - height / 64, width / 16, height / 64);
+                break;
+
+            // From left to right: a fan keeps dust up in a shaft, a duct blows falling dust aside, and a fan
+            // presses air into a closed room with a window once the switch is closed.
+            case "fans":
+                int ground2 = height * 7 / 8, shell = Math.Max(3, width / 100), blades = Math.Max(8, width / 60);
+                painter.Fill(ElementId.Sand, 0, ground2, width, height / 8);
+
+                int shaft = width / 16, shaftWidth = width / 8;
+                int shaftEnd = height * 3 / 4; // The fan needs room below it to draw in air.
+                painter.Fill(ElementId.Copper, shaft - shell, height * 3 / 8, shell, shaftEnd - height * 3 / 8);
+                painter.Fill(ElementId.Copper, shaft + shaftWidth, height * 3 / 8, shell, shaftEnd - height * 3 / 8);
+                painter.Fill(ElementId.FanUp, shaft, shaftEnd - blades, shaftWidth, blades);
+                painter.Fill(ElementId.Battery, shaft, shaftEnd, shell, ground2 - shaftEnd);
+                painter.Fill(ElementId.Dust, shaft, height / 2, shaftWidth, height / 48);
+
+                int duct = width * 5 / 16, ductTop = height / 2, ductHeight = height / 6, ductWidth = width / 8;
+                painter.Fill(ElementId.Copper, duct, ductTop - shell, ductWidth, shell);
+                painter.Fill(ElementId.Copper, duct, ductTop + ductHeight, ductWidth, shell);
+                painter.Fill(ElementId.FanRight, duct + shell, ductTop, blades, ductHeight);
+                painter.Fill(ElementId.Battery, duct + shell, ductTop + ductHeight, blades, shell);
+                painter.Fill(ElementId.Dust, duct + ductWidth + width / 64, height / 8, width / 16, height / 4);
+
+                int cabin = width * 3 / 4, cabinWidth = width * 3 / 16, cabinTop = height * 5 / 8, cabinHeight = ground2 - cabinTop;
+                painter.Fill(ElementId.Copper, cabin, cabinTop, cabinWidth, cabinHeight);
+                painter.Fill(ElementId.Empty, cabin + shell, cabinTop + shell, cabinWidth - 2 * shell, cabinHeight - 2 * shell);
+                painter.Fill(ElementId.Glass, cabin + cabinWidth - shell, cabinTop + 2 * shell, shell, cabinHeight - 4 * shell);
+                painter.Fill(ElementId.FanRight, cabin, cabinTop + shell, blades, cabinHeight - 2 * shell);
+                painter.Fill(ElementId.Switch, cabin, cabinTop - height / 32, blades, height / 32 + shell, shade: 0);
+                painter.Fill(ElementId.Battery, cabin, cabinTop - height / 16, blades, height / 32);
                 break;
 
             default:

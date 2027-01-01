@@ -28,7 +28,7 @@ There are two fast solvers. They are good at different things:
 - Density ranks make "can A displace B" a single integer comparison.
 - Rare behaviour (blast, debris, salt, acid, rust, sparks, plants, concrete) lives in `Contacts.cs`, behind one flag that is tested per vector, so that worlds without it pay almost nothing.
   Dust is too common for the flag, so dust on water has a test of its own.
-- The price is a limit of 64 ids, of which 39 are in use, and 14 different densities, of which 13 are.
+- The price is a limit of 64 ids, of which 43 are in use, and 14 different densities, of which 13 are.
 - The CPU grid has a border of boundary cells, so the inner loops never test for edges. It lives in 64-byte
   aligned native memory and is accessed through pointers, which avoids bounds checks and GC involvement.
 
@@ -63,6 +63,8 @@ spin briefly between phases, as phases last microseconds, then sleep. Small work
 
 **6. Air.** Ten 16-bit fields, 16 air cells per instruction, in three short parallel phases: sources, pressure, speed. Batches of ticks end where
 the air moves. Sources are gathered from chunks that are awake only, and the whole step is skipped while the air is still.
+The last phase also compares the pressure on opposite sides of 16 air cells at once. Only where the strain could break glass does it look at single cells.
+Something that breaks wakes its chunk, in the same batch of ticks.
 
 ## GPU
 
@@ -75,7 +77,7 @@ discarded. That is 1.5x redundant work in exchange for roughly a tenth of the me
 
 **3. One thread per 2x2 cells** (32x32 threads per group), which fits all three pair shapes.
 
-**4. Air.** Four small shaders (sources, pressure, speed, wind) run before every fourth tick. The tile shader reads the wind once per dispatch.
+**4. Air.** Five small shaders (sources, pressure, speed, wind, cracking) run before every fourth tick. The tile shader reads the wind once per dispatch.
 
 **5. Properties** are packed into seven words per element and copied to group-shared memory along with the tile.
 

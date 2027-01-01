@@ -14,7 +14,7 @@ cell, so they can be handled in any order, or all at once, with the same result.
 
 | # | Pass | Groups | Purpose |
 |---|---|---|---|
-| - | Air | 4x4 cells, every 4th tick | pressure, wind |
+| - | Air | 4x4 cells, every 4th tick | pressure, wind, cracking |
 | 0 | Forces | single cells | heat loss, gravity, wind, burning, melting, boiling |
 | 1, 2 | Vertical | (y, y+1), y even then odd | heat exchange, falling, sinking, rising, impact |
 | 3 | Diagonal | 2x2 blocks, offset varies per tick | sliding, avalanches, water pressure |
@@ -55,7 +55,7 @@ All constants live in one table, `Materials` in `FallingSand.Core`, which every 
 | Mercury | liquid | 13500 | stone floats on it |
 | Ice | solid | - | starts at -40 degrees; melts at 2 |
 | Wood | solid | - | burns above 250 degrees; blasts break it into splinters |
-| Wall | solid | - | blasts break it into rubble |
+| Wall | solid | - | blasts and very high air pressure break it into rubble |
 | Rubble | powder | 1600 | lies on sand, sinks in water; falls at speed 9 at most |
 | Splinters | powder | 600 | float on everything; burn like wood |
 | Iron | solid | - | conducts heat well; rusts; never melts, as nothing here gets hot enough; withstands blasts |
@@ -70,12 +70,13 @@ All constants live in one table, `Materials` in `FallingSand.Core`, which every 
 | Plant | solid | - | drinks water and grows; burns above 250 degrees |
 | Battery | solid | - | charges the metal it touches |
 | Switch | solid | - | conducts sparks when closed (shade 1); when open it behaves like the edge of the world |
-| Glass | solid | - | blasts break it into sand; melts at 950; acid leaves it alone |
+| Glass | solid | - | blasts and high air pressure break it into sand; melts at 950; acid leaves it alone |
 | Molten glass | liquid | 2600 | starts at 1250 degrees; becomes glass below 700, once it lies still |
 | Mud | powder | 1500 | dries above 105 degrees to steam or dust, half of each |
 | Cement | powder | 1400 | makes wet concrete with water |
 | Wet concrete | liquid | 1600 | sets into concrete |
-| Concrete | solid | - | blasts break it into rubble, less easily than wall does |
+| Concrete | solid | - | blasts break it into rubble, less easily than wall does, and so does extreme air pressure |
+| Fan | solid | - | one element for each of four directions; conducts sparks, and blows while it has a charge |
 | Gas | gas | 1 | rises and spreads; burns above 150 degrees |
 | Blast | gas | 1 | what explosives turn into: 1300 degrees, becomes fire after about 16 ticks |
 
@@ -201,7 +202,31 @@ The air is a coarse fluid: one air cell per 4x4 grid cells, updated every 4 tick
 - Speeds and pressures decay by 1/32 per step, plus 1, so still air really becomes still.
 - All arithmetic is on integers, which is what allows identical results on the CPU and the GPU.
 
+- **Fans** add speed to the air, per cell, as long as they have any charge. Air passes through them. Thicker fans blow harder,
+  up to a limit. A fan blows much further through a duct than in the open.
+- The tools Blow, Suck and Wind change pressure and speed directly. Grains feel it from the next time the air moves.
+
+### Cracking
+
+Each time the air has moved, the difference in pressure between two opposite sides of an air cell strains the solids in it. One unit here is 64 of
+the internal ones, and the pressure is limited to 127.
+
+| | Breaks at | Into |
+|---|--:|---|
+| Glass | 30 | sand |
+| Wall | 90 | rubble |
+| Concrete | 110 | rubble |
+
+Each cell under enough strain breaks with probability 1/4 per air step. The piece flies towards the side with less pressure, at speed 8, which is
+too slow to break anything else.
+
+In the scenarios, a wall sees at most 58 (`volcano`). Gas burning in a closed room gives about 120, and burning oil 85. Everything else withstands any pressure.
+
 ## Known limits
+
+- A thick fan strains the wall right beside it enough to crack it. Copper holds. Iron does too, but the sparks make it red hot, and wood catches fire.
+- Strain is measured across one air cell (4 cells), and the air inside a solid has normal pressure. A thicker wall therefore cracks from the surface inward, and
+  high pressure on both sides at once cracks it too. Only a wall that fits within one air cell feels the difference between its two sides.
 
 - The wind does not carry heat or its own momentum along, so there are no lasting eddies. Heat rises through its own convection rule.
 - Boiling and freezing take no extra energy, and steam takes no more room than the water it came from.
@@ -212,7 +237,7 @@ The air is a coarse fluid: one air cell per 4x4 grid cells, updated every 4 tick
 - A heavier powder sinks through a lighter one, even when both are at rest. Stone placed on sand ends up at the bottom.
 - Brine is heavier than water and stays below it, so salt at the bottom of a deep pool stops dissolving.
 
-- No true pressure field: water does not rise to equal level in a U-shaped tube.
+- Only air has a true pressure field: water does not rise to equal level in a U-shaped tube.
 - Water comes to rest, so a large pool can keep single-cell steps on its surface.
 - A solid block of falling sand thins out from below as it falls, because a grain can only
   move into a cell that is already free.

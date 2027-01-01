@@ -176,6 +176,49 @@ public abstract class EditingParity(SolverFactory create)
         Assert.DoesNotContain(wind, w => w != default);
     }
 
+    /// <summary>
+    /// Pushes the air around in a world at rest, hard enough to break things. Whatever breaks starts out asleep.
+    /// </summary>
+    [Fact]
+    public void Pushing_the_air_stays_identical()
+    {
+        const int width = 512, height = 256;
+        using var expected = new ReadableSimulation(width, height, 7);
+        using ISimulation actual = create(width, height, 7);
+        var random = new Random(11);
+        byte[] solids = [ElementId.Wall, ElementId.Glass, ElementId.Concrete, ElementId.Wood, ElementId.FanUp];
+        var start = new Cell[width * height];
+        for (int i = 0; i < 60; i++)
+        {
+            int left = random.Next(width - 40), top = random.Next(height - 40), w = random.Next(2, 40), h = random.Next(2, 40);
+            byte element = solids[random.Next(solids.Length)];
+            for (int y = top; y < top + h; y++)
+                for (int x = left; x < left + w; x++) start[y * width + x] = Materials.NewCell(element, x & 1);
+        }
+        expected.Load(start);
+        actual.Load(start);
+        for (int round = 0; round < 40; round++)
+        {
+            int x = random.Next(-2, width / 4), y = random.Next(-2, height / 4), pressure = random.Next(-9000, 9000);
+            if (round % 8 == 0) x = y = -2; // Random places hardly ever touch the closed edges.
+            AirPush[] pushes =
+            [
+                .. from dy in Enumerable.Range(0, 6) from dx in Enumerable.Range(0, 6)
+                   select new AirPush(x + dx, y + dy, pressure, random.Next(-3000, 3000), random.Next(-3000, 3000)),
+            ];
+            expected.PushAir(pushes);
+            actual.PushAir(pushes);
+            int ticks = random.Next(1, 60);
+            expected.Step(ticks);
+            actual.Step(ticks);
+            Worlds.AssertSame(expected, actual);
+        }
+        var end = new Cell[start.Length];
+        actual.Save(end);
+        Assert.Contains(end, c => c.Element == ElementId.Rubble);
+        Assert.Contains(end, c => c.Element == ElementId.Sand);
+    }
+
     /// <summary>Every element next to every other, at any temperature and speed: states that scenarios rarely reach.</summary>
     [Fact]
     public void Random_mixtures_stay_identical()
@@ -248,6 +291,12 @@ public static class Worlds
         expected.SaveWind(windA);
         actual.SaveWind(windB);
         Assert.Equal(windA, windB);
+
+        var pressureA = new short[windA.Length];
+        var pressureB = new short[windA.Length];
+        expected.SavePressure(pressureA);
+        actual.SavePressure(pressureB);
+        Assert.Equal(pressureA, pressureB);
     }
 }
 
@@ -275,6 +324,7 @@ public class CircuitParity() : ScenarioParity("circuit");
 public class GardenParity() : ScenarioParity("garden");
 public class AcidParity() : ScenarioParity("acid");
 public class WorkshopParity() : ScenarioParity("workshop");
+public class FansParity() : ScenarioParity("fans");
 public class CpuEditingParity() : EditingParity(Cpu.Create);
 public class GpuEditingParity() : EditingParity(Gpu.Create);
 

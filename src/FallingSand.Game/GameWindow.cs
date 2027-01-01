@@ -14,7 +14,7 @@ public sealed class GameWindow : IDisposable
     /// <summary>If a solver cannot keep up, the world slows down instead of the user interface.</summary>
     private const double SimulationBudgetMs = 13;
 
-    private const int PanelWidth = 308, PanelHeight = 914, Margin = 10, RowHeight = 21, Gap = 2, HeadingHeight = 19;
+    private const int PanelWidth = 308, PanelHeight = 937, Margin = 10, RowHeight = 21, Gap = 2, HeadingHeight = 19;
 
     private static readonly string[] ViewNames = Enum.GetNames<View>();
     private static readonly string[] SolverTitles = ["Readable", "CPU", "GPU"];
@@ -49,6 +49,9 @@ public sealed class GameWindow : IDisposable
     private int _solver;
     private string _scenario;
     private Tool _tool = Toolbox.All[0];
+    private Tool _fan = Toolbox.Fans[0];
+    private (int X, int Y) _windDirection;
+    private short[] _pressure = [];
     private View _view;
     private int _brushRadius = 8;
     private int _ticksPerFrame;
@@ -85,6 +88,7 @@ public sealed class GameWindow : IDisposable
     {
         _pixels = new uint[_world.Width * _world.Height];
         _views = new Views(_world.Width, _world.Height);
+        _pressure = new short[_world.Width / AirRules.CellSize * (_world.Height / AirRules.CellSize)];
         if (_texture.Id != 0) Raylib.UnloadTexture(_texture);
         Image image = Raylib.GenImageColor(_world.Width, _world.Height, Color.Black);
         _texture = Raylib.LoadTextureFromImage(image);
@@ -132,7 +136,7 @@ public sealed class GameWindow : IDisposable
         }
 
         foreach (Tool tool in Toolbox.All)
-            if (tool.Key != KeyboardKey.Null && Raylib.IsKeyPressed(tool.Key)) _tool = tool;
+            if (tool.Key != KeyboardKey.Null && Raylib.IsKeyPressed(tool.Key)) Select(tool);
 
         if (Raylib.IsKeyPressed(KeyboardKey.Space)) _paused = !_paused;
         if (Raylib.IsKeyPressed(KeyboardKey.Period) && _paused) _world.Step();
@@ -148,6 +152,17 @@ public sealed class GameWindow : IDisposable
         if (Raylib.IsKeyPressed(KeyboardKey.Tab)) SwitchSolver((_solver + 1) % Solvers.Names.Length);
 
         _brushRadius = Math.Clamp(_brushRadius + Math.Sign(Raylib.GetMouseWheelMove()) * 2, 0, 60);
+    }
+
+    /// <summary>Picks a tool. A fan that was picked already turns instead.</summary>
+    private void Select(Tool tool)
+    {
+        if (Toolbox.Fans.Contains(tool))
+        {
+            if (_tool == _fan) _fan = Toolbox.Fans[(Array.IndexOf(Toolbox.Fans, _fan) + 1) % Toolbox.Fans.Length];
+            tool = _fan;
+        }
+        _tool = tool;
     }
 
     private void ChangeSpeed(bool faster) =>
@@ -328,11 +343,15 @@ public sealed class GameWindow : IDisposable
             _history.Add(Now());
             _isPainting = true;
             _lastCell = cell;
+            _windDirection = default;
         }
 
         bool erase = Raylib.IsMouseButtonDown(MouseButton.Right);
         if (!erase && !Raylib.IsMouseButtonDown(MouseButton.Left)) _isPainting = false;
         if (!_isPainting) return;
+
+        // The wind keeps blowing the same way while the mouse is held still.
+        if (cell != _lastCell) _windDirection = (cell.X - _lastCell.X, cell.Y - _lastCell.Y);
 
         // From where the mouse was in the last frame, so that quick strokes have no gaps.
         if (erase || !_tool.FlipsSwitches) Paint(Shape.Brush, _lastCell, cell, erase ? Toolbox.Eraser : _tool);
@@ -348,6 +367,13 @@ public sealed class GameWindow : IDisposable
 
     private void Paint(Shape shape, (int X, int Y) from, (int X, int Y) to, Tool tool)
     {
+        if (tool.ActsOnAir)
+        {
+            (int X, int Y) direction = shape == Shape.Brush ? _windDirection : (to.X - from.X, to.Y - from.Y);
+            _world.PushAir(AirBrush.Pushes(tool, Shapes.Cells(shape, from, to, _brushRadius, _world.Width, _world.Height), direction));
+            return;
+        }
+
         // Loose material goes into free cells only; solids and the eraser cover everything.
         // The brush scatters it, except when it is hot: thinly spread lava would freeze at once.
         Core.Material material = Materials.Get(tool.Element);
@@ -416,7 +442,9 @@ public sealed class GameWindow : IDisposable
 
     private string DescribeMouse((int X, int Y) cell)
     {
-        string text = $"{Readout.For(_world[cell.X, cell.Y])}    at {cell.X}, {cell.Y}";
+        _world.SavePressure(_pressure);
+        int pressure = _pressure[cell.Y / AirRules.CellSize * (_world.Width / AirRules.CellSize) + cell.X / AirRules.CellSize];
+        string text = $"{Readout.For(_world[cell.X, cell.Y])}{Readout.ForPressure(pressure)}    at {cell.X}, {cell.Y}";
         if (_drag is null) return text;
         (int X, int Y) to = EndOf(_drag, cell);
         return $"{text}    {Math.Abs(to.X - _drag.From.X) + 1} x {Math.Abs(to.Y - _drag.From.Y) + 1}";
@@ -497,14 +525,17 @@ public sealed class GameWindow : IDisposable
             const float half = (width - 4) / 2f;
             for (int i = 0; i < group.Tools.Length; i++)
             {
-                Tool tool = group.Tools[i];
-                uint swatch = tool.HeatChange switch
+                Tool tool = Toolbox.Fans.Contains(group.Tools[i]) ? _fan : group.Tools[i];
+                uint swatch = tool switch
                 {
-                    > 0 => Palette.Rgb(230, 60, 40),
-                    < 0 => Palette.Rgb(70, 140, 240),
+                    { HeatChange: > 0 } => Palette.Rgb(230, 60, 40),
+                    { HeatChange: < 0 } => Palette.Rgb(70, 140, 240),
+                    { Pressure: > 0 } => Palette.Rgb(240, 170, 60),
+                    { Pressure: < 0 } => Palette.Rgb(90, 80, 200),
+                    { MakesWind: true } => Palette.Rgb(110, 200, 130),
                     _ => Palette.Colors[tool.Element * 2 + 1],
                 };
-                if (_ui.Button(Row(i % 2 * (half + 4), half), tool.Name, tool.Hint, tool == _tool, swatch, tool.KeyName)) _tool = tool;
+                if (_ui.Button(Row(i % 2 * (half + 4), half), tool.Name, tool.Hint, tool == _tool, swatch, tool.KeyName)) Select(tool);
                 if (i % 2 == 1 || i == group.Tools.Length - 1) NextRow();
             }
         }
