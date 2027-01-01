@@ -1,8 +1,10 @@
 using FallingSand.Core;
 using FallingSand.Fast;
-using FallingSand.Fast.Gpu;
 using FallingSand.Game;
 using FallingSand.Readable;
+#if WINDOWS
+using FallingSand.Fast.Gpu;
+#endif
 
 Options options;
 try
@@ -34,13 +36,21 @@ namespace FallingSand.Game
 {
     public static class Solvers
     {
+#if WINDOWS
         public static readonly string[] Names = ["readable", "cpu", "gpu"];
+        public static readonly string[] Titles = ["Readable", "CPU", "GPU"];
+#else
+        public static readonly string[] Names = ["readable", "cpu"];
+        public static readonly string[] Titles = ["Readable", "CPU"];
+#endif
 
         public static ISimulation Create(string name, int width, int height) => name switch
         {
             "readable" => new ReadableSimulation(width, height),
             "cpu" => new CpuSimulation(width, height),
+#if WINDOWS
             "gpu" => new GpuSimulation(width, height),
+#endif
             _ => throw new ArgumentException($"Unknown solver '{name}'."),
         };
     }
