@@ -230,6 +230,11 @@ internal static unsafe partial class Kernels
         V topIsDense = topIsPowder | topIsLiquid;
         V sign = HasBit(noise, 1 << 5);
 
+        // Lose support, above something that gives way or falls itself
+        V losesSupport = topIsDense & ~HasBit(topFlags, (int)Flag.Light) & ~LessThan(topVy, V.Zero)
+            & (falls | GreaterThan(bottomVy, N(Material.FallingSpeed - 1)) & (topSettled | ~topIsLiquid));
+        topVy = ConditionalSelect(losesSupport, Max(topVy, N(Material.FallingSpeed)), topVy);
+
         // Fall
         V bottomThin = HasBit(bottomFlags, (int)Flag.Thin);
         V moves = falls & GreaterThan(topVy, V.Zero) & ~GreaterThan(roll, topVy)
@@ -246,7 +251,7 @@ internal static unsafe partial class Kernels
 
         // Land
         V meets = ~falls & topMovable & ~LessThan(topVy, V.Zero) & ~shocks;
-        V follows = meets & GreaterThan(bottomVy, N(1));
+        V follows = meets & GreaterThan(bottomVy, N(Material.FallingSpeed - 1));
         V lands = meets & ~follows;
         V impacts = lands & topIsDense & GreaterThan(topVy, N(2));
         V rests = lands & topIsDense & ~impacts;
@@ -278,7 +283,7 @@ internal static unsafe partial class Kernels
             hasHeat |= ignites != V.Zero;
         }
 
-        topSettled = AndNot(topSettled, falls | shocks) | settles;
+        topSettled = AndNot(topSettled, falls | shocks | losesSupport) | settles;
         bottomSettled = AndNot(bottomSettled, sinks | loosens);
         top = Rebuild(top, newTopVx, newTopVy) | topSettled & N(PackedCell.Settled);
         bottom = Rebuild(bottom, newBottomVx, newBottomVy) | bottomSettled & N(PackedCell.Settled);
@@ -345,8 +350,8 @@ internal static unsafe partial class Kernels
         T topLeftIds = T.For(topLeftElement), topRightIds = T.For(topRightElement);
         T bottomLeftIds = T.For(bottomLeftElement), bottomRightIds = T.For(bottomRightElement);
 
-        V right = CanLeaveColumn(topLeft, topLeftIds, bottomLeftIds, bottomRightIds);
-        V left = CanLeaveColumn(topRight, topRightIds, bottomRightIds, bottomLeftIds);
+        V right = CanLeaveColumn(topLeft, bottomLeft, topLeftIds, bottomLeftIds, bottomRightIds);
+        V left = CanLeaveColumn(topRight, bottomRight, topRightIds, bottomRightIds, bottomLeftIds);
         if ((right | left) == V.Zero) return;
 
         V noise = NoiseAt(rowSeed, Create((short)x) + PairColumns);
@@ -377,14 +382,17 @@ internal static unsafe partial class Kernels
 
     /// <summary>A powder or liquid that is supported from below, not moving up, and heavier than the cell diagonally below.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static V CanLeaveColumn<T>(V self, in T ids, in T below, in T target) where T : struct, IIds<T>
+    private static V CanLeaveColumn<T>(V self, V belowCell, in T ids, in T below, in T target) where T : struct, IIds<T>
     {
         V rank = Lookup(Ranks, ids);
 
         // Vy is the topmost field, so its sign is the sign of the lane. Settled cells have the lowest values of all.
         V isRising = LessThan(self, V.Zero) & ~LessThan(self, N(PackedCell.Settled + (1 << PackedCell.VyShift)));
+        V atRest = N((1 << PackedCell.VyShift) - 1);
+        V fallTogether = GreaterThan(self, atRest) & GreaterThan(belowCell, atRest);
         return HasBit(Lookup(Flags, ids), Dense)
             & ~isRising
+            & ~fallTogether
             & ~LessThan(Lookup(Ranks, below), rank)
             & LessThan(Lookup(Ranks, target), rank);
     }

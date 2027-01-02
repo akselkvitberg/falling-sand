@@ -313,7 +313,11 @@ public static class Scenarios
         public void Settle()
         {
             foreach (ref Cell cell in Cells.AsSpan())
-                cell.Settled = cell.Element is ElementId.Sand or ElementId.Water;
+            {
+                if (cell.Element is not (ElementId.Sand or ElementId.Water)) continue;
+                cell.Settled = true;
+                cell.Vy = 0;
+            }
         }
 
         private void Paint(int left, int top, int w, int h, byte element, Func<Cell, bool> where, int? shade = null)
