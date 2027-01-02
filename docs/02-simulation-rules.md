@@ -103,6 +103,11 @@ All constants live in one table, `Materials` in `FallingSand.Core`, which every 
 - Landing on something at rest turns downward speed into sideways speed, in a random direction:
   a half for water, a quarter for sand. Fast water sometimes splashes upward.
 - Landing on something still falling just matches its speed, so falling lumps do not scatter in mid-air.
+- A grain without support falls at speed 2 at once. That is a grain above something it can displace, or above something that falls at speed 2 or more.
+  In the second case liquid must be settled: a moving pool is full of small gaps, and would sag instead of spreading out. New cells also start at speed 2. Lumps therefore fall as a whole, instead of hanging in the air and crumbling from below.
+  Light elements are exempt, because the wind can hold them up.
+- Grains that fall together do not support each other: they neither slide off nor get squeezed out. Sand and water therefore fall straight down, and
+  only wind or a speed they already had moves them sideways.
 - Water hitting water sideways exchanges velocity, like equal billiard balls, so waves travel.
   Water bounces off walls and sand. Sand stops.
 

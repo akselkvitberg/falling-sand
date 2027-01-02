@@ -77,6 +77,15 @@ public sealed record Material(byte Id, string Name, Kind Kind)
     /// <summary>Only explosions make things this fast in every direction. From here on, speed is passed on to whatever is in the way.</summary>
     public const int ShockSpeed = 10;
 
+    /// <summary>
+    /// A cell at least this fast is in free fall. A single step of gravity on a cell at rest stays below it. Cells that
+    /// lose their support get this speed at once.
+    /// </summary>
+    public const int FallingSpeed = 2;
+
+    /// <summary>Falls as soon as nothing holds it up. Light elements are left to the wind instead, which can carry them.</summary>
+    public bool FallsAtOnce => Kind is Kind.Liquid or Kind.Powder && !IsLight;
+
     /// <summary>Acid eats the cell with probability 1/(AcidRarity+1) per meeting. One less than a power of two, up to 255. 0 for never.</summary>
     public byte AcidRarity { get; init; }
 
@@ -397,8 +406,15 @@ public static class Materials
 
     public static bool Exists(byte id) => ById[id] is not null;
 
-    /// <summary>A new cell at the element's usual starting temperature.</summary>
-    public static Cell NewCell(byte id, int shade = 0) => new(id, shade, Get(id).InitialHeat);
+    /// <summary>
+    /// A new cell at the element's usual starting temperature. It starts out falling, so that what is placed in mid-air
+    /// falls as a whole. Ground stops it at once.
+    /// </summary>
+    public static Cell NewCell(byte id, int shade = 0)
+    {
+        Material material = Get(id);
+        return new Cell(id, shade, material.InitialHeat) { Vy = (sbyte)(material.FallsAtOnce ? Material.FallingSpeed : 0) };
+    }
 
     private static Material?[] CreateIndex()
     {

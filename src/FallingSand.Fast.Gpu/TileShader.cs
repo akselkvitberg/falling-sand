@@ -42,7 +42,7 @@ internal readonly partial struct TileShader(
     private const int Mud = 34, Cement = 35, WetConcrete = 36, Concrete = 37;
     private const int Clone = 43, Void = 44, PSilicon = 47, NSilicon = 48;
     private const int FullCharge = 8, SpentCharge = 4, GrowthCost = 4, DrinkSize = 8, MaxWater = 15, AcidHeat = 960;
-    private const int MaxHeat = 20800, ShockSpeed = 10, ShockScatter = 2, SettledSpeed = -16;
+    private const int MaxHeat = 20800, ShockSpeed = 10, ShockScatter = 2, FallingSpeed = 2, SettledSpeed = -16;
     private const int KeepHeat = -32768, FlameHeat = 14080, ConvectionThreshold = 32, AirCapacityShift = 4;
 
     /// <summary>Cell in the lower half of each element, heat in the upper half.</summary>
@@ -348,6 +348,7 @@ internal readonly partial struct TileShader(
         if (CanDisplace(top, bottom))
         {
             top.Settled = 0;
+            LoseSupport(ref top);
             swap = top.Vy > 0 && top.Vy >= roll && (Is(bottom, Thin) || Is(top, Heavy) || (noise >> 4 & 1) != 0);
             if (swap && !Is(bottom, Thin))
             {
@@ -380,7 +381,11 @@ internal readonly partial struct TileShader(
 
             if (Is(top, Movable) && top.Vy >= 0)
             {
-                if (speedBelow > 1) top.Vy = Hlsl.Min(top.Vy, speedBelow);
+                if (speedBelow >= FallingSpeed)
+                {
+                    if (top.Settled != 0 || !Is(top, Liquid)) LoseSupport(ref top);
+                    top.Vy = Hlsl.Min(top.Vy, speedBelow);
+                }
                 else
                 {
                     top.Vy = 0;
@@ -401,6 +406,13 @@ internal readonly partial struct TileShader(
             Write(local, top);
             Write(localBelow, bottom);
         }
+    }
+
+    private static void LoseSupport(ref Grain grain)
+    {
+        if (grain.Vy < 0 || !Is(grain, Dense) || Is(grain, Light)) return;
+        grain.Settled = 0;
+        grain.Vy = Hlsl.Max(grain.Vy, FallingSpeed);
     }
 
     private static void Land(ref Grain self, ref Grain below, int impact, int noise, int sign)
@@ -572,7 +584,7 @@ internal readonly partial struct TileShader(
         Grain self = Read(selfAt);
         if (!Is(self, Powder | Liquid) || self.Vy < 0) return;
         Grain below = Read(belowAt), target = Read(targetAt);
-        if (CanDisplace(self, below) || !CanDisplace(self, target)) return;
+        if ((self.Vy > 0 && below.Vy > 0) || CanDisplace(self, below) || !CanDisplace(self, target)) return;
 
         if (CanDisplace(self, Read(besideAt)))
         {

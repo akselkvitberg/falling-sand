@@ -61,9 +61,11 @@ public sealed class MotionRules(ElementSet elements)
 
         if (elements[top] is MovableElement element && top.Vy >= 0)
         {
-            bool bottomIsFalling = speedBelow > 1;
+            bool bottomIsFalling = speedBelow >= Material.FallingSpeed;
             if (bottomIsFalling)
             {
+                // Moving liquid is left out, as a pool is full of small gaps and would sag instead of spreading out.
+                if (top.Settled || element is not Liquid) LoseSupport(ref top);
                 top.Vy = (sbyte)Math.Min(top.Vy, speedBelow);
                 return;
             }
@@ -78,6 +80,7 @@ public sealed class MotionRules(ElementSet elements)
     private void Fall(ref Cell top, ref Cell bottom, Roll roll)
     {
         top.Settled = false;
+        LoseSupport(ref top);
         if (!roll.Allows(top.Vy)) return;
 
         if (!elements[bottom].Material.IsThin)
@@ -90,6 +93,17 @@ public sealed class MotionRules(ElementSet elements)
             top.Vx = Speed.Approach(top.Vx, 0);
         }
         Swap(ref top, ref bottom);
+    }
+
+    /// <summary>
+    /// A grain without support falls at once, so that a lump falls as a whole instead of crumbling from below.
+    /// Light elements are left to the wind, which can hold them up.
+    /// </summary>
+    private void LoseSupport(ref Cell cell)
+    {
+        if (cell.Vy < 0 || !elements[cell].Material.FallsAtOnce) return;
+        cell.Settled = false;
+        cell.Vy = Math.Max(cell.Vy, (sbyte)Material.FallingSpeed);
     }
 
     /// <summary>Sliding down slopes, and liquid pushed out by the liquid above it.</summary>
@@ -105,6 +119,10 @@ public sealed class MotionRules(ElementSet elements)
         if (elements[self] is not (Powder or Liquid) || self.Vy < 0) return;
         var element = (MovableElement)elements[self];
         if (element.CanDisplace(elements[below]) || !element.CanDisplace(elements[target])) return;
+
+        // Grains that fall together do not carry each other. Without this, lumps and streams would fan out in mid-air.
+        bool fallTogether = self.Vy > 0 && below.Vy > 0;
+        if (fallTogether) return;
 
         if (element.CanDisplace(elements[beside]))
         {

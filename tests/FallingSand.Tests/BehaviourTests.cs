@@ -133,6 +133,50 @@ public class SandTests : WorldTests
     }
 }
 
+public class FreeFallTests : WorldTests
+{
+    [Theory]
+    [InlineData(ElementId.Sand), InlineData(ElementId.Water), InlineData(ElementId.Stone), InlineData(ElementId.Oil)]
+    public void Lumps_fall_straight_down(byte element)
+    {
+        using var world = Create();
+        Fill(world, element, 54, 4, 20, 20);
+        for (int i = 0; i < 12; i++)
+        {
+            world.Step(4);
+            Assert.All(Find(world, element), p => Assert.InRange(p.X, 54, 73));
+        }
+        Assert.Equal(400, Count(world, element));
+        Assert.True(Find(world, element).Max(p => p.Y) > 60);
+    }
+
+    [Theory]
+    [InlineData(ElementId.Sand), InlineData(ElementId.Water)]
+    public void Streams_fall_straight_down(byte element)
+    {
+        using var world = Create();
+        for (int i = 0; i < 50; i++)
+        {
+            for (int y = 4; y < 12; y++)
+                for (int x = 60; x < 68; x++)
+                    if (world[x, y].IsEmpty) world[x, y] = Materials.NewCell(element);
+            world.Step();
+            Assert.All(Find(world, element), p => Assert.InRange(p.X, 60, 67));
+        }
+    }
+
+    [Theory]
+    [InlineData(ElementId.Sand), InlineData(ElementId.Water)]
+    public void A_settled_lump_that_loses_its_floor_falls_mostly_straight(byte element)
+    {
+        using var world = Create();
+        for (int y = 4; y < 24; y++)
+            for (int x = 54; x < 74; x++) world[x, y] = new Cell(element) { Settled = true };
+        world.Step(50);
+        Assert.InRange(Find(world, element).Count(p => p.X is < 54 or > 73), 0, 100);
+    }
+}
+
 public class WaterTests : WorldTests
 {
     [Fact]
